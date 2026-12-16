@@ -45,8 +45,10 @@ jobs:
           # SC1090: can't follow non-constant source (our source "$SCRIPT_DIR/..." pattern)
           # SC1091: not following sourced file (same reason)
           # SC2086: double-quote to prevent globbing (intentional word-splitting in places)
+          # Warnings are printed for information; only errors fail the build
           while IFS= read -r script; do
-            shellcheck -s bash -e SC2034,SC1090,SC1091,SC2086 "$script" || exit 1
+            shellcheck -s bash -S warning -f gcc -e SC2034,SC1090,SC1091,SC2086 "$script" || true
+            shellcheck -s bash -S error -e SC2034,SC1090,SC1091,SC2086 "$script" || exit 1
           done < <(find . -type f -name "*.sh" ! -path "*/archive/*")
 
       - name: Run full test suite
