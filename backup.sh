@@ -34,7 +34,24 @@ VERIFY_EXPLICITLY_SET=false  # True if --verify/--no-verify/--thorough-verify pa
 
 LOOSE_STAGE=""          # Private temp folder for loose files; trap cleans on exit
 
-trap 'rm -f "${EXCLUDE_FILE}" 2>/dev/null; [ -z "${LOOSE_STAGE}" ] || rm -rf "${LOOSE_STAGE}"' EXIT
+source "$SCRIPT_DIR/run-log.sh"
+
+on_exit() {
+    local status=$? pid
+    end_run_log "RUN STOPPED EARLY with exit code $status during: $STEP_PROJECT, $STEP_NAME. This backup is incomplete" ERROR
+    # Stop spinners and compression still running in the background
+    for pid in $(jobs -p); do
+        pkill -P "$pid" 2>/dev/null
+        kill "$pid" 2>/dev/null
+    done
+    rm -f "${EXCLUDE_FILE}" 2>/dev/null
+    [ -z "${LOOSE_STAGE}" ] || rm -rf "${LOOSE_STAGE}"
+    exit $status
+}
+trap on_exit EXIT
+trap 'on_run_signal HUP 129' HUP
+trap 'on_run_signal INT 130' INT
+trap 'on_run_signal TERM 143' TERM
 
 # Parse command line arguments
 source "$SCRIPT_DIR/parse-backup-args.sh"
@@ -119,6 +136,11 @@ else
 fi
 FULL_BACKUP_PATH="$BACKUP_DIR/$BACKUP_NAME"
 LOG_FILE="$FULL_BACKUP_PATH/backup_log.log"
+RUN_LOG_COPY="$LOG_FILE"
+if [ "$DRY_RUN" != true ]; then
+    # Write the log on this computer; the backup folder gets a copy
+    start_run_log || { echo -e "${RED}ERROR: Cannot write a log in $LOGS_DIR${NC}"; exit 1; }
+fi
 STATS_FILE="$FULL_BACKUP_PATH/backup_stats.txt"
 METADATA_FILE="$FULL_BACKUP_PATH/backup_metadata.json"
 
@@ -225,8 +247,9 @@ else
     taken_names=""
     for proj in "${projects[@]}"; do taken_names+="$(basename "$proj")"$'\n'; done
     LOOSE_STAGE=$(mktemp -d) || handle_error 1 "Could not create a temporary folder" "$LOG_FILE" "$SILENT_MODE"
+    run_step "(loose files)" "copying to a temporary folder"
     for dir in "${SOURCE_DIRS[@]}"; do
-        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE" "$taken_names"); then
+        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE" "$taken_names" "$LOG_FILE"); then
             LOOSE_FAILURES=$((LOOSE_FAILURES + 1))
             echo -e "${RED}ERROR: Some loose files in $dir could not be read and are not in this backup${NC}"
             echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: loose files in $dir could not all be copied" >> "${LOGS_DIR}/failed_backups.log"
@@ -364,7 +387,8 @@ if [ "$SHOW_PROGRESS" = true ]; then
         BACKUP_NAME="${BACKUP_PREFIX}_$DATE"
     fi
     FULL_BACKUP_PATH="$BACKUP_DIR/$BACKUP_NAME"
-    LOG_FILE="$FULL_BACKUP_PATH/backup_log.log"
+    RUN_LOG_COPY="$FULL_BACKUP_PATH/backup_log.log"
+    [ "$DRY_RUN" != true ] || LOG_FILE="$RUN_LOG_COPY"
     STATS_FILE="$FULL_BACKUP_PATH/backup_stats.txt"
     METADATA_FILE="$FULL_BACKUP_PATH/backup_metadata.json"
 fi
@@ -377,7 +401,7 @@ if [ "$DRY_RUN" != true ]; then
         exit 1
     fi
 
-    for file in "$LOG_FILE" "$STATS_FILE" "$METADATA_FILE"; do
+    for file in "$RUN_LOG_COPY" "$STATS_FILE" "$METADATA_FILE"; do
         if ! touch "$file"; then
             echo -e "${RED}ERROR: Failed to create file: $file${NC}"
             echo "No files were backed up. The filesystem may be read-only or full."
@@ -385,6 +409,13 @@ if [ "$DRY_RUN" != true ]; then
         fi
     done
 fi
+
+if [ "$DRY_RUN" != true ]; then
+    run_log "Backup folder: $FULL_BACKUP_PATH (verification: $VERIFY_BACKUP, projects: ${#projects[@]})"
+    [ "$SHOW_PROGRESS" != true ] || echo -e "Detailed log: ${GREEN}$LOG_FILE${NC}\n"
+fi
+start_heartbeat
+PROJECT_NUMBER=0
 
 # Track total sizes
 TOTAL_SRC_SIZE=0
@@ -408,6 +439,10 @@ for project_path in "${projects[@]}"; do
     fi
     
     PROJECT_BACKUP_FILE="$FULL_BACKUP_PATH/${project}_${DATE}.tar.gz"
+    PROJECT_NUMBER=$((PROJECT_NUMBER + 1))
+    copy_run_log
+    run_step "$project" "measuring"
+    [ "$RUN_LOG_ACTIVE" != true ] || run_log "Project $PROJECT_NUMBER of ${#projects[@]}: $project_path"
     
     # Get source project size (excluding node_modules)
     PROJECT_SRC_SIZE=$(get_directory_size "$project_path" "node_modules")
@@ -416,6 +451,7 @@ for project_path in "${projects[@]}"; do
     # Format size for display
     FORMATTED_SRC_SIZE=$(format_size "$PROJECT_SRC_SIZE")
     
+    run_step "$project" "compressing"
     log "Processing project: $project (Size: $FORMATTED_SRC_SIZE)" "$LOG_FILE" "$SILENT_MODE"
     
     if [ "$SHOW_PROGRESS" = true ]; then
@@ -456,6 +492,7 @@ for project_path in "${projects[@]}"; do
             "$COMPRESSION_LEVEL"; then
             success=true
         else
+            archive_status=$?
             success=false
         fi
         if [ -n "$SPIN_PID" ]; then stop_backup_spinner "$SPIN_PID"; fi
@@ -478,6 +515,7 @@ for project_path in "${projects[@]}"; do
             "$COMPRESSION_LEVEL"; then
             success=true
         else
+            archive_status=$?
             success=false
         fi
         if [ -n "$SPIN_PID" ]; then stop_backup_spinner "$SPIN_PID"; fi
@@ -499,6 +537,7 @@ for project_path in "${projects[@]}"; do
             "$PROJECT_SRC_SIZE"; then
             success=true
         else
+            archive_status=$?
             success=false
         fi
         if [ -n "$SPIN_PID" ]; then stop_backup_spinner "$SPIN_PID"; fi
@@ -529,12 +568,13 @@ for project_path in "${projects[@]}"; do
         PROJECT_STRUCTURE_FILE="${FULL_BACKUP_PATH}/${project}_structure.txt"
         mkdir -p "${FULL_BACKUP_PATH}/structures"
         
-        log "Listing files for $project" "$LOG_FILE" "$SILENT_MODE"
+        run_step "$project" "listing files"
         if [ "$SHOW_PROGRESS" = true ]; then
             printf "\033[1A"
             print_dashboard_row "$project" "$FORMATTED_ARCHIVE_SIZE" "LISTING FILES..."
         fi
-        generate_structure_listing "$project" "$project_path" > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
+        generate_structure_listing "$project" "$project_path" > "$PROJECT_STRUCTURE_FILE" 2>> "$LOG_FILE"
+        run_log "$project: $(wc -l < "$PROJECT_STRUCTURE_FILE" | tr -d ' ') lines listed"
         
         # Add to stats file with full project path and structure file location
         # (loose files are read from a temporary copy: record where they really live)
@@ -547,7 +587,7 @@ for project_path in "${projects[@]}"; do
         # Verify backup if requested
         if [ "$VERIFY_BACKUP" = true ]; then
             # Start verification with appropriate level of checking
-            log "Starting backup verification for $project" "$LOG_FILE" "$SILENT_MODE"
+            run_step "$project" "verifying"
             VERIFY_SPIN_PID=""
             if [ "$SHOW_PROGRESS" = true ]; then
                 printf "\033[1A"
@@ -576,7 +616,9 @@ for project_path in "${projects[@]}"; do
                 fi
             else
                 if [ -n "$VERIFY_SPIN_PID" ]; then stop_backup_spinner "$VERIFY_SPIN_PID"; fi
-                log "Backup verification FAILED for $project" "$LOG_FILE" "$SILENT_MODE"
+                log "Backup verification FAILED for $project" "$LOG_FILE" "$SILENT_MODE" ERROR
+                log_failure_context 1
+                echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: $project (verification)" >> "${LOGS_DIR}/failed_backups.log"
                 
                 if [ "$SHOW_PROGRESS" = true ]; then
                     printf "\033[1A"
@@ -593,6 +635,7 @@ for project_path in "${projects[@]}"; do
         
         # Upload to cloud if requested
         if [ -n "$CLOUD_PROVIDER" ]; then
+            run_step "$project" "uploading"
             UPLOAD_SPIN_PID=""
             if [ "$SHOW_PROGRESS" = true ]; then
                 printf "\033[1A"
@@ -625,7 +668,8 @@ for project_path in "${projects[@]}"; do
     else
         # Record detailed error information
         error_details="Failed to back up project: $project (Path: $PROJECT_BACKUP_FILE)"
-        log "$error_details" "$LOG_FILE" "$SILENT_MODE"
+        log "$error_details" "$LOG_FILE" "$SILENT_MODE" ERROR
+        log_failure_context "${archive_status:-1}"
         
         if [ "$SHOW_PROGRESS" = true ]; then
             printf "\033[1A"
@@ -649,6 +693,8 @@ for project_path in "${projects[@]}"; do
         FAILED_PROJECTS=$((FAILED_PROJECTS + 1))
     fi
 done
+
+run_step "(all projects done)" "writing report and history"
 
 # Record end time
 END_TIME=$(date '+%Y-%m-%d %H:%M:%S')
@@ -853,6 +899,11 @@ else
 fi
 
 log "Backup record added to history log at $BACKUP_HISTORY_LOG" "$LOG_FILE" "$SILENT_MODE"
+if [ "$FAILED_PROJECTS" -eq 0 ]; then
+    end_run_log "RUN FINISHED: $SUCCESSFUL_PROJECTS projects backed up, 0 failed, $TOTAL_FORMATTED_SIZE, ${DURATION_SECONDS}s"
+else
+    end_run_log "RUN FINISHED WITH ERRORS: $SUCCESSFUL_PROJECTS projects backed up, $FAILED_PROJECTS failed, $TOTAL_FORMATTED_SIZE, ${DURATION_SECONDS}s" ERROR
+fi
 fi
 
 # Final status when no progress was shown (silent, not --quick)

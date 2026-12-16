@@ -403,7 +403,8 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
         printf '#!/bin/bash\n/bin/cp "$@"\nexit 1\n' > "$RT_DIR/stub/cp"; chmod +x "$RT_DIR/stub/cp"
         run_test "A failed copy of a loose file is reported and logged" "
             ! PATH=\"$RT_DIR/stub:$PATH\" $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/only\" --destination \"$RT_DIR/only_dst\" &&
-            grep -q \"loose files in $RT_DIR/only\" \"$SCRIPT_DIR/test/logs/failed_backups.log\"
+            grep -q \"loose files in $RT_DIR/only\" \"$SCRIPT_DIR/test/logs/failed_backups.log\" &&
+            grep -q 'Could not copy loose file: .*note.txt' \"$SCRIPT_DIR/test/logs/runs/latest.log\"
         "
         run_test "Dry run accepts a source that holds only loose files" "
             $SCRIPT_DIR/backup.sh --silent --dry-run --source \"$RT_DIR/only\" --destination \"$RT_DIR/only_dst\"
@@ -419,6 +420,28 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/odd\" -d \"$RT_DIR/odd_out\" -y --test | grep -q 'completed successfully' &&
             ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR/link_out\" -y --project alpha --file a.txt &&
             [ -z \"\$(ls -A \"$RT_DIR/elsewhere\")\" ]
+        "
+        RUN_LOG="$SCRIPT_DIR/test/logs/runs/latest.log"
+        run_test "Run log: every step, a closing line, and the same log on the drive" "
+            $SCRIPT_DIR/backup.sh --silent --verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/log_dst\" &&
+            grep -q 'alpha: compressing took' \"$RUN_LOG\" && grep -q 'alpha: verifying took' \"$RUN_LOG\" &&
+            tail -1 \"$RUN_LOG\" | grep -q 'RUN FINISHED' &&
+            cmp \"$RUN_LOG\" \"$RT_DIR/log_dst\"/*/backup_log.log
+        "
+        # Stand-in tar that stops the backup, or takes the drive away, in the middle of compressing
+        mkdir -p "$RT_DIR/stubtar"
+        printf '#!/bin/bash\nif [ "$1" = -czf ]; then eval "$STUB_ACTION"; exit 1; fi\nexec /usr/bin/tar "$@"\n' > "$RT_DIR/stubtar/tar"; chmod +x "$RT_DIR/stubtar/tar"
+        run_test "Run log: an interrupted run says what stopped it, and where" "
+            STUB_ACTION='kill -TERM \$PPID' PATH=\"$RT_DIR/stubtar:$PATH\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/int_dst\"
+            [ \$? -eq 143 ] && grep -q 'RUN INTERRUPTED by SIGTERM.*alpha, compressing' \"$RUN_LOG\" && ! grep -q 'RUN FINISHED' \"$RUN_LOG\"
+        "
+        run_test "Run log: a killed run is still recorded" "
+            STUB_ACTION='kill -KILL \$PPID' HEARTBEAT_SECONDS=1 PATH=\"$RT_DIR/stubtar:$PATH\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/kill_dst\"
+            sleep 4; grep -q 'RUN DIED.*alpha, compressing' \"$RUN_LOG\"
+        "
+        run_test "Run log: survives the drive disappearing, and says so" "
+            ! STUB_ACTION='mv \"$RT_DIR/gone_dst\" \"$RT_DIR/gone_away\" 2>/dev/null; sleep 4' HEARTBEAT_SECONDS=1 PATH=\"$RT_DIR/stubtar:$PATH\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/gone_dst\" &&
+            grep -q 'Still working: alpha, compressing' \"$RUN_LOG\" && grep -q 'Backup drive is not reachable' \"$RUN_LOG\"
         "
         run_test "Thorough verification passes on a good backup" "
             $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&

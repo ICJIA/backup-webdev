@@ -416,7 +416,7 @@ verify_backup() {
     # Integrity of the compressed file: listing it reads the whole archive, so do that once and keep the list
     local file_list
     file_list=$(mktemp) || return 1
-    if ! tar -tzf "$backup_file" > "$file_list" 2>/dev/null; then
+    if ! tar -tzf "$backup_file" > "$file_list" 2>> "${log_file:-/dev/null}"; then
         log "✗ Backup integrity check failed: $(basename "$backup_file")" "$log_file" "$silent_mode"
         rm -f "$file_list"
         return 1
@@ -464,7 +464,7 @@ verify_backup() {
         
         if [ -n "$small_file" ]; then
             # --no-same-owner avoids root-owned files; both GNU and BSD tar strip a leading "/" by default
-            if tar -xzf "$backup_file" --no-same-owner -C "$temp_dir" "$small_file" 2>/dev/null; then
+            if tar -xzf "$backup_file" --no-same-owner -C "$temp_dir" "$small_file" 2>> "${log_file:-/dev/null}"; then
                 log "✓ Successfully extracted test file: $small_file" "$log_file" "$silent_mode"
                 if [ -f "$temp_dir/$small_file" ]; then
                     log "✓ Extracted file exists and is readable" "$log_file" "$silent_mode"
