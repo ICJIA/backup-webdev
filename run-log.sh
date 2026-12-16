@@ -18,6 +18,12 @@ run_log() {
     log "$1" "$LOG_FILE" true "${2:-INFO}"
 }
 
+# Remove the temporary files and the private folder that held them
+clear_run_state() {
+    rm -f "$RUN_STATE_FILE" "${RUN_STATE_FILE}.probe"
+    rmdir "$(dirname "$RUN_STATE_FILE")" 2>/dev/null
+}
+
 # Start the log, with the facts needed to understand a problem later. Sets LOG_FILE.
 start_run_log() {
     local runs_dir="$LOGS_DIR/runs"
@@ -25,7 +31,8 @@ start_run_log() {
     LOG_FILE="$runs_dir/backup_${DATE}_$$.log"
     touch "$LOG_FILE" || return 1
     ln -sfn "$(basename "$LOG_FILE")" "$runs_dir/latest.log" 2>/dev/null
-    RUN_STATE_FILE=$(mktemp) || return 1
+    # A private folder, so no other user can plant a link where these files are written
+    RUN_STATE_FILE="$(mktemp -d)/state" && [ "$RUN_STATE_FILE" != "/state" ] || return 1
     RUN_LOG_ACTIVE=true
 
     run_log "RUN STARTED (process $$, code version $(git -C "$SCRIPT_DIR" describe --always --dirty 2>/dev/null || echo unknown))"
@@ -99,7 +106,7 @@ heartbeat_loop() {
         fi
         if ! kill -0 "$parent" 2>/dev/null; then
             run_log "RUN DIED without a chance to say why (killed, or out of memory) during: $doing" ERROR
-            rm -f "$RUN_STATE_FILE" "$probe_file"
+            clear_run_state
             return
         fi
         probe_drive "$archive" "$probe_file"
@@ -127,7 +134,6 @@ stop_heartbeat() {
     kill "$HEARTBEAT_PID" 2>/dev/null
     wait "$HEARTBEAT_PID" 2>/dev/null
     HEARTBEAT_PID=""
-    rm -f "$RUN_STATE_FILE" "${RUN_STATE_FILE}.probe"
 }
 
 # Write the last line and the final copy. Later calls do nothing.
@@ -135,7 +141,7 @@ stop_heartbeat() {
 end_run_log() {
     [ "$RUN_LOG_ACTIVE" = true ] || return 0
     stop_heartbeat
-    rm -f "$RUN_STATE_FILE"
+    clear_run_state
     run_log "$1" "${2:-INFO}"
     copy_run_log
     RUN_LOG_ACTIVE=false
