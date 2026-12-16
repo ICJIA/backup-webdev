@@ -4,16 +4,27 @@
 
 # Source the shared modules
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFLIGHT=true  # config.sh leaves the drive checks to preflight.sh
 source "$SCRIPT_DIR/config.sh"
 source "$SCRIPT_DIR/utils.sh"
 source "$SCRIPT_DIR/ui.sh"
 source "$SCRIPT_DIR/reporting.sh"
+source "$SCRIPT_DIR/preflight.sh"
 
 TEMP_CONFIG=""
 trap 'rm -f "$TEMP_CONFIG" 2>/dev/null' EXIT
 
 # Get passed arguments to forward to other scripts if needed
 ARGS="$@"
+
+if [ "${1:-}" = "--version" ]; then
+    echo "WebDev Backup Tool v$VERSION"
+    exit 0
+fi
+if [ "${1:-}" = "--preflight" ]; then
+    run_preflight "$DEFAULT_BACKUP_DIR" "${DEFAULT_SOURCE_DIRS[@]}"
+    exit $?
+fi
 
 # Check if list-log or list-log-errors is requested - run list-logs script and exit
 if [[ "$*" == *"--list-log-errors"* ]]; then
@@ -48,10 +59,22 @@ check_first_run
 # Display header
 clear
 echo -e "${CYAN}===============================================${NC}"
-echo -e "${CYAN}|          WebDev Backup Tool v1.7.0         |${NC}"
+printf "${CYAN}|%-45s|${NC}\n" "           WebDev Backup Tool v$VERSION"
 echo -e "${CYAN}===============================================${NC}"
 echo -e "${GREEN}A robust backup solution for web development projects${NC}"
 echo -e "Current date: $(date '+%Y-%m-%d %H:%M:%S')\n"
+
+# Check drives and folders first, with a chance to plug a drive in and try again
+while ! run_preflight "$DEFAULT_BACKUP_DIR" "${DEFAULT_SOURCE_DIRS[@]}"; do
+    echo
+    read -r -p "Press Enter to check again, m for the menu anyway, or q to quit: " answer || exit 1
+    case "$answer" in
+        [Mm]) break ;;
+        [Qq]) exit 1 ;;
+    esac
+    echo
+done
+echo
 
 # Always display current configuration
 display_current_config
