@@ -304,8 +304,8 @@ generate_structure_listing() {
     # LC_ALL=C: plain byte order, and no errors on file names that are not valid UTF-8.
     (
         cd "$project_path" 2>/dev/null || exit 0
-        find . -name node_modules -prune -o -type d -print 2>/dev/null | LC_ALL=C sed 's|$|/|'
-        find . -name node_modules -prune -o -type f -print 2>/dev/null
+        find . -name node_modules -prune -o -type d -print | LC_ALL=C sed 's|$|/|'
+        find . -name node_modules -prune -o -type f -print
     ) | LC_ALL=C sort | LC_ALL=C awk '
         {
             path = substr($0, 3)                       # drop the leading "./"
@@ -341,6 +341,7 @@ stage_loose_files() {
     local source_dir=$1
     local stage_dir=$2
     local taken_names=${3:-}
+    local log_file=${4:-}
     local name base n=1 file failed=0
 
     [ -n "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print 2>/dev/null | head -1)" ] || return 0
@@ -354,7 +355,10 @@ stage_loose_files() {
     mkdir -p "$stage_dir/$name" || return 1
     echo "$stage_dir/$name"
     while IFS= read -r -d '' file; do
-        cp -RpP "$file" "$stage_dir/$name/" 2>/dev/null || failed=1
+        if ! cp -RpP "$file" "$stage_dir/$name/" 2>> "${log_file:-/dev/null}"; then
+            failed=1
+            log "Could not copy loose file: $file" "$log_file" true ERROR
+        fi
     done < <(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print0)
     return $failed
 }

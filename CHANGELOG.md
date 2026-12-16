@@ -8,10 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 - Files that sit beside the project folders in a source directory are now backed up, as `_loose-files-<source folder name>`
+- Detailed run log in `logs/runs/`, kept on this computer and copied to the backup folder: time taken by each step, a progress line every minute, and the reason whenever a run stops early
 - `LISTING FILES...` status while a project's file listing is written
 - `restore.sh --skip-verify`, which the help text already described
 - Warning when restoring from a backup that never finished
-- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (81 in all)
+- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (85 in all)
 - Backup comparison tool (`compare-backups.sh`) to show differences between backups
 - Version checking system to ensure script compatibility
 - Backup integrity validation before restore operations
