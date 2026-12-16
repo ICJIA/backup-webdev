@@ -288,6 +288,49 @@ get_directory_size() {
     fi
 }
 
+# Print an ASCII tree of a project's files (node_modules and hidden names left out; .env* kept).
+# Reads the folder once and draws the tree in one awk pass, so time grows with the number of
+# files. Never run a command per file here: that made one folder of 110,000 files take days.
+# Usage: generate_structure_listing "project" "/path/to/project"
+generate_structure_listing() {
+    local project=$1
+    local project_path=$2
+
+    echo "Structure of $project ($project_path):"
+    echo "----------------------------------------"
+    echo "$project/"
+    # Directories get a trailing slash, which marks them and keeps their contents sorted under them.
+    # LC_ALL=C: plain byte order, and no errors on file names that are not valid UTF-8.
+    (
+        cd "$project_path" 2>/dev/null || exit 0
+        find . -name node_modules -prune -o -type d -print 2>/dev/null | LC_ALL=C sed 's|$|/|'
+        find . -name node_modules -prune -o -type f -print 2>/dev/null
+    ) | LC_ALL=C sort | LC_ALL=C awk '
+        {
+            path = substr($0, 3)                       # drop the leading "./"
+            if (path == "") next                       # the project folder itself
+            is_dir = (path ~ /\/$/)
+            if (is_dir) path = substr(path, 1, length(path) - 1)
+            depth = split(path, part, "/") - 1
+            name = part[depth + 1]
+            if (name ~ /^\./ && name !~ /^\.env/) next
+            n++
+            names[n] = name (is_dir ? "/" : "")
+            depths[n] = depth
+            parents[n] = substr(path, 1, length(path) - length(name))
+        }
+        END {
+            # Backwards: the first entry met for a parent is the last one in that folder
+            for (i = n; i > 0; i--) if (!(parents[i] in seen)) { seen[parents[i]] = 1; last[i] = 1 }
+            for (i = 1; i <= n; i++) {
+                prefix = ""
+                for (d = 1; d < depths[i]; d++) prefix = prefix "│   "
+                if (depths[i] > 0) prefix = prefix ((i in last) ? "└── " : "├── ")
+                print prefix names[i]
+            }
+        }'
+}
+
 # Find projects in a directory
 find_projects() {
     local source_dir=$1

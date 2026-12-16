@@ -191,6 +191,27 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "unit" ]; then
         run_test "Verify backup: corrupted archive fails" "echo 'not_a_tar' > \"$TEST_DIR/bad.tar.gz\" && ! verify_backup \"$TEST_DIR/bad.tar.gz\""
     fi
 
+    # --- generate_structure_listing (one pass: must stay fast in folders with many files) ---
+    STRUCT_DIR="$TEST_DIR/structure_test_$$"
+    mkdir -p "$STRUCT_DIR/proj/src/deep" "$STRUCT_DIR/proj/node_modules/pkg" "$STRUCT_DIR/proj/with space"
+    touch "$STRUCT_DIR/proj/a.txt" "$STRUCT_DIR/proj/.env" "$STRUCT_DIR/proj/.hidden" \
+        "$STRUCT_DIR/proj/src/one.js" "$STRUCT_DIR/proj/src/two.js" "$STRUCT_DIR/proj/src/deep/x.js" \
+        "$STRUCT_DIR/proj/node_modules/pkg/index.js" "$STRUCT_DIR/proj/with space/my file.txt"
+    printf '%s\n' "Structure of proj ($STRUCT_DIR/proj):" "----------------------------------------" \
+        "proj/" ".env" "a.txt" "src/" "├── deep/" "│   └── x.js" "├── one.js" "└── two.js" \
+        "with space/" "└── my file.txt" > "$STRUCT_DIR/expected.txt"
+    run_test "Structure listing: expected tree, no node_modules or hidden files" "generate_structure_listing proj \"$STRUCT_DIR/proj\" | diff - \"$STRUCT_DIR/expected.txt\""
+
+    mkdir -p "$STRUCT_DIR/big/clips"
+    (cd "$STRUCT_DIR/big/clips" && seq -f 'clip%06g.mp3' 1 20000 | xargs touch)
+    run_test "Structure listing: 20,000 files in one folder takes seconds" "
+        start=\$(date +%s)
+        lines=\$(generate_structure_listing big \"$STRUCT_DIR/big\" | wc -l | tr -d ' ')
+        elapsed=\$((\$(date +%s) - start))
+        [ \"\$lines\" -eq 20004 ] && [ \"\$elapsed\" -lt 20 ]
+    "
+    rm -rf "$STRUCT_DIR"
+
     # --- files_differ (moved to utils-path.sh) ---
     run_test "files_differ: identical files" "echo 'same' > \"$TEST_DIR/f1.txt\" && cp \"$TEST_DIR/f1.txt\" \"$TEST_DIR/f2.txt\" && ! files_differ \"$TEST_DIR/f1.txt\" \"$TEST_DIR/f2.txt\""
     run_test "files_differ: different files" "echo 'aaa' > \"$TEST_DIR/d1.txt\" && echo 'bbb' > \"$TEST_DIR/d2.txt\" && files_differ \"$TEST_DIR/d1.txt\" \"$TEST_DIR/d2.txt\""

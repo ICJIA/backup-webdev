@@ -490,58 +490,12 @@ for project_path in "${projects[@]}"; do
         PROJECT_STRUCTURE_FILE="${FULL_BACKUP_PATH}/${project}_structure.txt"
         mkdir -p "${FULL_BACKUP_PATH}/structures"
         
-        # Create ASCII tree structure using find and a custom script
-        {
-            echo "Structure of $project ($project_path):"
-            echo "----------------------------------------"
-            find "$project_path" -type d -o -type f | sort | while read -r path; do
-                # Skip node_modules and most hidden files/dirs for clarity, but include .env files
-                if [[ "$path" == *"node_modules"* ]]; then
-                    continue
-                fi
-                # Skip hidden files/dirs except .env files
-                if [[ "$(basename "$path")" == .* ]] && [[ "$(basename "$path")" != ".env"* ]]; then
-                    continue
-                fi
-                
-                # Calculate depth and render ASCII tree
-                rel_path="${path#$project_path/}"
-                if [ "$path" = "$project_path" ]; then
-                    echo "$project/"
-                    continue
-                fi
-                
-                depth=$(echo "$rel_path" | tr -cd '/' | wc -c)
-                prefix=""
-                for ((i=0; i<depth; i++)); do
-                    prefix="${prefix}│   "
-                done
-                
-                # Check if this is the last item at its level
-                is_last=false
-                parent_dir=$(dirname "$path")
-                if [[ "$(find "$parent_dir" -mindepth 1 | sort | tail -n1)" == "$path" ]]; then
-                    is_last=true
-                fi
-                
-                # Replace the last "│   " with "└── " or "├── " based on whether it's the last item
-                if [ "$depth" -gt 0 ]; then
-                    if [ "$is_last" = true ]; then
-                        prefix="${prefix%│   }└── "
-                    else
-                        prefix="${prefix%│   }├── "
-                    fi
-                fi
-                
-                # Display file or directory
-                filename=$(basename "$path")
-                if [ -d "$path" ]; then
-                    echo "$prefix$filename/"
-                else
-                    echo "$prefix$filename"
-                fi
-            done
-        } > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
+        log "Listing files for $project" "$LOG_FILE" "$SILENT_MODE"
+        if [ "$SHOW_PROGRESS" = true ]; then
+            printf "\033[1A"
+            print_dashboard_row "$project" "$FORMATTED_ARCHIVE_SIZE" "LISTING FILES..."
+        fi
+        generate_structure_listing "$project" "$project_path" > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
         
         # Add to stats file with full project path and structure file location
         echo "$project,$project_path,$PROJECT_SRC_SIZE,$ARCHIVE_SIZE,$RATIO,$PROJECT_STRUCTURE_FILE" >> "$STATS_FILE"
