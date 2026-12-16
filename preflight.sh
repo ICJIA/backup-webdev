@@ -39,10 +39,19 @@ preflight_ok()   { preflight_line "✓" "$GREEN" "$1"; }
 preflight_warn() { preflight_line "⚠" "$YELLOW" "$1"; }
 preflight_fail() { preflight_line "✗" "$RED" "$1"; PREFLIGHT_ERRORS=$((PREFLIGHT_ERRORS + 1)); }
 
+# The nearest folder that exists, for a path that may not exist yet
+existing_parent() {
+    local path=$1
+    while [ ! -e "$path" ] && [ "$path" != "/" ] && [ "$path" != "." ]; do path=$(dirname "$path"); done
+    printf '%s' "$path"
+}
+
 # Check the drive a path is on. Returns 1 if it is not attached.
 preflight_drive() {
     local volume
     volume=$(volume_name "$1")
+    # A link elsewhere can lead to a drive: look at where the path really goes
+    [ -n "$volume" ] || volume=$(volume_name "$(cd -P "$(existing_parent "$1")" 2>/dev/null && pwd)/")
     [ -n "$volume" ] || return 0
     if volume_attached "$volume"; then
         preflight_ok "Drive \"$volume\" is attached"
@@ -80,9 +89,8 @@ run_preflight() {
 
     if preflight_drive "$dest" "the destination"; then
         # The folder may not exist yet: look at the nearest one that does
-        parent="$dest"
-        while [ ! -e "$parent" ] && [ "$parent" != "/" ] && [ "$parent" != "." ]; do parent=$(dirname "$parent"); done
-        if [ ! -d "$parent" ] || [ ! -w "$parent" ]; then
+        parent=$(existing_parent "$dest")
+        if [ ! -d "$parent" ] || [ ! -w "$parent" ] || [ ! -x "$parent" ]; then
             preflight_fail "Cannot write to the destination: $dest"
         else
             free_kb=$(df -Pk "$parent" 2>/dev/null | awk 'END{print $4}')

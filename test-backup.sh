@@ -458,6 +458,16 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/vols/other/backups\" &&
             [ ! -e \"$RT_DIR/vols/other\" ]
         "
+        run_test "Preflight: sees through links, and a folder that cannot take files" "
+            ln -s \"$RT_DIR/vols/ssd\" \"$RT_DIR/shortcut\" && mkdir -p \"$RT_DIR/noenter\" && chmod 600 \"$RT_DIR/noenter\"
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/preflight.sh \"$RT_DIR/shortcut/backups/new\" \"$RT_DIR/src\" &&
+            ! $SCRIPT_DIR/preflight.sh \"$RT_DIR/noenter\" \"$RT_DIR/src\"
+            status=\$?; chmod 700 \"$RT_DIR/noenter\"; [ \$status -eq 0 ]
+        "
+        run_test "quick-backup.sh is the same backup, with the same checks" "
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/quick-backup.sh --source \"$RT_DIR/src\" --destination \"$RT_DIR/vols/ssd/backups\" &&
+            [ -z \"\$(ls -A \"$RT_DIR/vols/ssd/backups\")\" ]
+        "
         run_test "Preflight: a missing source folder is named" "
             ! $SCRIPT_DIR/preflight.sh \"$RT_DIR/log_dst\" \"$RT_DIR/no_such_webdev\" > \"$RT_DIR/pre.txt\" 2>&1 && grep -q 'Source folder not found: .*no_such_webdev' \"$RT_DIR/pre.txt\"
         "

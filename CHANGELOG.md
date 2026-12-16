@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `LISTING FILES...` status while a project's file listing is written
 - `restore.sh --skip-verify`, which the help text already described
 - Warning when restoring from a backup that never finished
-- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (89 in all)
+- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (91 in all)
 - Backup comparison tool (`compare-backups.sh`) to show differences between backups
 - Version checking system to ensure script compatibility
 - Backup integrity validation before restore operations
@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `backup.sh` and `restore.sh` exit 1 when any project fails
 - Incremental and differential backups stop with a clear message when `tar` is not GNU tar
 - Test runs write their logs to `test/logs`, not to the real backup history
-- `npm run backup:quick` runs `backup.sh --quick`, the same backup as the menu
+- `quick-backup.sh` and `npm run backup:quick` run `backup.sh --quick`, the same backup as the menu
 - README brought up to date
 - Refactored `reporting.sh` (1,150 lines) into modular structure:
   - `reporting-html.sh` - HTML report generation

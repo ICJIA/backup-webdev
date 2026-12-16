@@ -33,7 +33,7 @@ npm run test:cron
 
 ### Full Test Suite (unit + integration + security)
 
-To run all tests at once (89 tests; does not include cron or tar tests):
+To run all tests at once (91 tests; does not include cron or tar tests):
 
 ```bash
 ../run-tests.sh
