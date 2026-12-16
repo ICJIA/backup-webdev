@@ -30,11 +30,10 @@ get_backup_list() {
     if [ ! -d "$backup_dir" ]; then
         return 1
     fi
-    if [ "$(uname -s)" = "Darwin" ]; then
-        find "$backup_dir" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) -exec stat -f "%m %N" {} \; | sort -rn | cut -d' ' -f2-
-    else
-        find "$backup_dir" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) -printf "%T@ %p\n" | sort -rn | cut -d' ' -f2-
-    fi
+    # Sort on the date that ends the name. A folder's own date changes when anything touches it
+    find "$backup_dir" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) | while IFS= read -r dir; do
+        printf '%s %s\n' "${dir: -19}" "$dir"
+    done | sort -r | cut -c21-
 }
 
 # Count backups
@@ -45,6 +44,47 @@ count_backups() {
         return
     fi
     find "$backup_dir" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) | wc -l | tr -d ' '
+}
+
+DELETED=0
+KEPT=0
+NOT_DELETED=0
+PRUNE_LOG="$LOGS_DIR/prune_history.log"
+
+# Ask, delete, and check that the folder is really gone
+# Usage: delete_backup "/path/to/backup" "default answer: y or n"
+delete_backup() {
+    local dir=$1 name
+    name=$(basename "$dir")
+    if [ "$SKIP_CONFIRMATION" != true ] && ! safe_confirm "Delete $name?" "$2"; then
+        KEPT=$((KEPT + 1))
+        echo -e "${YELLOW}  ✗ Kept: $name${NC}"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - KEPT (answered no) $dir" >> "$PRUNE_LOG"
+        return
+    fi
+    echo "  Deleting $name..."
+    rm -rf "$dir"
+    if [ -e "$dir" ]; then
+        NOT_DELETED=$((NOT_DELETED + 1))
+        echo -e "${RED}  ✗ NOT deleted, or only partly: $name${NC}"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED TO DELETE $dir" >> "$PRUNE_LOG"
+    else
+        DELETED=$((DELETED + 1))
+        echo -e "${GREEN}  ✓ Deleted: $name${NC}"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - DELETED $dir" >> "$PRUNE_LOG"
+    fi
+}
+
+# Say what happened. Exits 1 if a deletion failed.
+finish_prune() {
+    if [ "$NOT_DELETED" -gt 0 ]; then
+        echo -e "\n${RED}$DELETED deleted, $KEPT kept, $NOT_DELETED could NOT be deleted.${NC}"
+        exit 1
+    elif [ "$DELETED" -eq 0 ]; then
+        echo -e "\n${YELLOW}Nothing was deleted.${NC}"
+    else
+        echo -e "\n${GREEN}Prune complete: $DELETED deleted, $KEPT kept.${NC}"
+    fi
 }
 
 # Main prune logic
@@ -74,14 +114,13 @@ main() {
     echo ""
     local i
     for ((i=0; i<${#backups[@]}; i++)); do
-        local name mtime
-        name=$(basename "${backups[$i]}")
-        if [ "$(uname -s)" = "Darwin" ]; then
-            mtime=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "${backups[$i]}" 2>/dev/null)
-        else
-            mtime=$(stat -c "%y" "${backups[$i]}" 2>/dev/null | cut -d'.' -f1 | tr -d ' ')
+        local dir="${backups[$i]}" size note=""
+        size=$(du -sh "$dir" 2>/dev/null | cut -f1 | tr -d ' ')
+        # backup.sh fills in this file last, so an empty one means the run was cut short
+        if [ -f "$dir/backup_metadata.json" ] && [ ! -s "$dir/backup_metadata.json" ]; then
+            note="${RED}INCOMPLETE${NC}"
         fi
-        printf "  [%2d] %-45s  %s\n" "$((i+1))" "$name" "$mtime"
+        printf "  [%2d] %-45s %7s  %b\n" "$((i+1))" "$(basename "$dir")" "$size" "$note"
     done
     echo ""
 
@@ -107,21 +146,9 @@ main() {
             local idx=0
             for ((i=KEEP_COUNT; i<${#backups[@]}; i++)); do
                 dir="${backups[$i]}"
-                local dir_name
-                dir_name=$(basename "$dir")
-                if [ "$SKIP_CONFIRMATION" = true ]; then
-                    rm -rf "$dir"
-                    echo -e "${GREEN}  ✓ Deleted: $dir_name${NC}"
-                else
-                    if safe_confirm "Delete $dir_name?" "y"; then
-                        rm -rf "$dir"
-                        echo -e "${GREEN}  ✓ Deleted: $dir_name${NC}"
-                    else
-                        echo -e "${YELLOW}  ✗ Kept: $dir_name${NC}"
-                    fi
-                fi
+                delete_backup "$dir" "y"
             done
-            echo -e "\n${GREEN}Prune complete.${NC}"
+            finish_prune
             ;;
         2)
             # Prune one by one
@@ -177,24 +204,13 @@ main() {
                 exit 0
             fi
 
-            # Remove duplicates and delete
+            echo -e "\n${YELLOW}Type y to delete each one. Pressing Enter keeps it.${NC}"
+            # A backup chosen twice is already gone the second time
             for dir in "${to_remove[@]}"; do
                 [ -d "$dir" ] || continue
-                local dir_name
-                dir_name=$(basename "$dir")
-                if [ "$SKIP_CONFIRMATION" = true ]; then
-                    rm -rf "$dir"
-                    echo -e "${GREEN}  ✓ Deleted: $dir_name${NC}"
-                else
-                    if safe_confirm "Delete $dir_name?" "n"; then
-                        rm -rf "$dir"
-                        echo -e "${GREEN}  ✓ Deleted: $dir_name${NC}"
-                    else
-                        echo -e "${YELLOW}  ✗ Skipped: $dir_name${NC}"
-                    fi
-                fi
+                delete_backup "$dir" "n"
             done
-            echo -e "\n${GREEN}Prune complete.${NC}"
+            finish_prune
             ;;
         q|Q)
             echo -e "${YELLOW}No changes made.${NC}"

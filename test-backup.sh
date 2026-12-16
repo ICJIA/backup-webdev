@@ -471,6 +471,32 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
         run_test "Preflight: a missing source folder is named" "
             ! $SCRIPT_DIR/preflight.sh \"$RT_DIR/log_dst\" \"$RT_DIR/no_such_webdev\" > \"$RT_DIR/pre.txt\" 2>&1 && grep -q 'Source folder not found: .*no_such_webdev' \"$RT_DIR/pre.txt\"
         "
+        # --- prune-backups.sh, on made-up backup folders ---
+        make_backups() {
+            local d
+            for d in 2026-01-01 2026-01-02 2026-01-03; do
+                mkdir -p "$RT_DIR/$1/webdev_backup_VERIFIED_${d}_10-00-00"
+                echo x > "$RT_DIR/$1/webdev_backup_VERIFIED_${d}_10-00-00/app_${d}_10-00-00.tar.gz"
+            done
+            : > "$RT_DIR/$1/webdev_backup_VERIFIED_2026-01-02_10-00-00/backup_metadata.json"
+        }
+        make_backups prune_yes; make_backups prune_no; make_backups prune_fail
+        run_test "Prune: yes deletes only the chosen backup, marks incomplete ones, and logs it" "
+            printf '2\n2\n\ny\n' | $SCRIPT_DIR/prune-backups.sh \"$RT_DIR/prune_yes\" > \"$RT_DIR/prune.txt\" &&
+            [ ! -e \"$RT_DIR/prune_yes/webdev_backup_VERIFIED_2026-01-02_10-00-00\" ] && [ \$(ls \"$RT_DIR/prune_yes\" | wc -l) -eq 2 ] &&
+            grep -q '2026-01-02.*INCOMPLETE' \"$RT_DIR/prune.txt\" && grep -q '1 deleted' \"$RT_DIR/prune.txt\" &&
+            grep -q 'DELETED .*prune_yes/webdev_backup_VERIFIED_2026-01-02' \"$SCRIPT_DIR/test/logs/prune_history.log\"
+        "
+        run_test "Prune: plain Enter keeps the backup and says nothing was deleted" "
+            printf '2\n2\n\n\n' | $SCRIPT_DIR/prune-backups.sh \"$RT_DIR/prune_no\" > \"$RT_DIR/prune.txt\" &&
+            [ \$(ls \"$RT_DIR/prune_no\" | wc -l) -eq 3 ] && grep -q 'Nothing was deleted' \"$RT_DIR/prune.txt\"
+        "
+        # Stand-in rm that fails without deleting
+        mkdir -p "$RT_DIR/stubrm"; printf '#!/bin/bash\nexit 1\n' > "$RT_DIR/stubrm/rm"; chmod +x "$RT_DIR/stubrm/rm"
+        run_test "Prune: a failed deletion is reported as failed" "
+            ! (printf '2\n2\n\ny\n' | PATH=\"$RT_DIR/stubrm:$PATH\" $SCRIPT_DIR/prune-backups.sh \"$RT_DIR/prune_fail\" > \"$RT_DIR/prune.txt\" 2>&1) &&
+            grep -q 'NOT deleted' \"$RT_DIR/prune.txt\" && ! grep -q '✓ Deleted' \"$RT_DIR/prune.txt\"
+        "
         run_test "Thorough verification passes on a good backup" "
             $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
             ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"
