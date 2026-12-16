@@ -413,26 +413,22 @@ verify_backup() {
     local silent_mode=${3:-false}
     local thorough=${4:-false}
     
-    # Basic test: integrity of compressed file
-    if ! tar -tzf "$backup_file" > /dev/null 2>&1; then
+    # Integrity of the compressed file: listing it reads the whole archive, so do that once and keep the list
+    local file_list
+    file_list=$(mktemp) || return 1
+    if ! tar -tzf "$backup_file" > "$file_list" 2>/dev/null; then
         log "✗ Backup integrity check failed: $(basename "$backup_file")" "$log_file" "$silent_mode"
-        return 1
-    fi
-    
-    # Check file is not empty
-    local file_size=$(get_file_size_bytes "$backup_file")
-    if [ "$file_size" -eq 0 ]; then
-        log "✗ Backup file is empty: $(basename "$backup_file")" "$log_file" "$silent_mode"
+        rm -f "$file_list"
         return 1
     fi
     
     # Check archive is self-contained: exactly one top-level path (extract puts everything in one folder)
-    local top_levels
-    top_levels=$(tar -tzf "$backup_file" 2>/dev/null | cut -d/ -f1 | sort -u)
+    # An empty archive has none, so it fails here too
     local top_count
-    top_count=$(echo "$top_levels" | grep -c . 2>/dev/null || echo "0")
+    top_count=$(LC_ALL=C cut -d/ -f1 "$file_list" | LC_ALL=C sort -u | grep -c .)
     if [ "$top_count" -ne 1 ]; then
         log "✗ Backup is not self-contained (expected one top-level directory, got $top_count): $(basename "$backup_file")" "$log_file" "$silent_mode"
+        rm -f "$file_list"
         return 1
     fi
     
@@ -451,10 +447,6 @@ verify_backup() {
         chmod 700 "$temp_dir"
         log "Using temporary directory for extraction test: $temp_dir" "$log_file" "$silent_mode"
         
-        # Safely list archive contents (no extraction yet)
-        local file_list=$(mktemp)
-        chmod 600 "$file_list"
-        tar -tzf "$backup_file" > "$file_list" 2>/dev/null
         local file_count=$(wc -l < "$file_list")
         log "Archive contains $file_count files/directories" "$log_file" "$silent_mode"
         
@@ -467,22 +459,12 @@ verify_backup() {
         fi
         
         # Try to extract a small text file for verification
-        # Find the first small file (likely a .md, .txt, .json, etc.)
-        local small_file=$(grep -E '\.(md|txt|json|js|css|html)$' "$file_list" | head -1)
+        # Find the first small file (likely a .md, .txt, .json, etc.), skipping names tar would read as a pattern
+        local small_file=$(grep -E '\.(md|txt|json|js|css|html)$' "$file_list" | grep -v '[][*?\\]' | head -1)
         
         if [ -n "$small_file" ]; then
-            # Validate path before extraction
-            if [[ "$small_file" == *";"* || "$small_file" == *"&"* || "$small_file" == *"|"* || 
-                  "$small_file" == *"$"* || "$small_file" == *"("* || "$small_file" == *")"* ]]; then
-                log "✗ Archive contains potentially malicious filenames" "$log_file" "$silent_mode"
-                rm -f "$file_list"
-                rm -rf "$temp_dir"
-                return 1
-            fi
-            
-            # Safe extraction with --no-same-owner to avoid privilege escalation
-            # and --no-absolute-names to prevent overwriting system files
-            if tar -xzf "$backup_file" --no-same-owner --no-absolute-names -C "$temp_dir" "$small_file" 2>/dev/null; then
+            # --no-same-owner avoids root-owned files; both GNU and BSD tar strip a leading "/" by default
+            if tar -xzf "$backup_file" --no-same-owner -C "$temp_dir" "$small_file" 2>/dev/null; then
                 log "✓ Successfully extracted test file: $small_file" "$log_file" "$silent_mode"
                 if [ -f "$temp_dir/$small_file" ]; then
                     log "✓ Extracted file exists and is readable" "$log_file" "$silent_mode"
@@ -503,9 +485,9 @@ verify_backup() {
         fi
         
         # Clean up safely
-        rm -f "$file_list"
         rm -rf "$temp_dir"
     fi
+    rm -f "$file_list"
     
     # All checks passed
     log "✓ Backup integrity verified for: $(basename "$backup_file")" "$log_file" "$silent_mode"

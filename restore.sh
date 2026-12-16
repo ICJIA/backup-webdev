@@ -94,6 +94,10 @@ while [[ $# -gt 0 ]]; do
             DRY_RUN=true
             shift
             ;;
+        --skip-verify)
+            SKIP_VERIFY=true
+            shift
+            ;;
         -h|--help)
             show_restore_help
             ;;
@@ -109,6 +113,15 @@ done
 BACKUP_DIR="${CUSTOM_SOURCE_DIR:-$DEFAULT_BACKUP_DIR}"
 RESTORE_DIR="${CUSTOM_RESTORE_DIR:-$DEFAULT_SOURCE_DIR}"
 
+# List backup folders, newest first. Sorts on the timestamp that ends every folder name, because
+# "webdev_backup_VERIFIED_<date>" and "webdev_backup_<date>" do not sort by date as plain text.
+list_backup_dirs() {
+    local dir
+    find "$1" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) | while IFS= read -r dir; do
+        printf '%s %s\n' "${dir: -19}" "$dir"
+    done | sort -r | cut -c21-
+}
+
 # Banner and introduction
 echo -e "\n${CYAN}===== WebDev Backup Restore Tool =====${NC}"
 echo -e "${CYAN}Started at: $(date)${NC}\n"
@@ -119,7 +132,7 @@ if [ "$LIST_BACKUPS" = true ]; then
     
     # Find all backup directories (supports both old wsl2_backup_* and new webdev_backup_* naming)
     backup_dirs=()
-    while IFS= read -r line; do backup_dirs+=("$line"); done < <(find "$BACKUP_DIR" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) | sort -r)
+    while IFS= read -r line; do backup_dirs+=("$line"); done < <(list_backup_dirs "$BACKUP_DIR")
     
     if [ ${#backup_dirs[@]} -eq 0 ]; then
         echo -e "${RED}No backups found in $BACKUP_DIR${NC}"
@@ -156,25 +169,26 @@ fi
 # Find the backup to restore from
 if [ "$LATEST_BACKUP" = true ]; then
     # Find the latest backup (supports both old wsl2_backup_* and new webdev_backup_* naming)
-    BACKUP_TO_RESTORE=$(find "$BACKUP_DIR" -maxdepth 1 -type d \( -name "webdev_backup_*" -o -name "wsl2_backup_*" \) | sort -r | head -1)
+    BACKUP_TO_RESTORE=$(list_backup_dirs "$BACKUP_DIR" | head -1)
     
     if [ -z "$BACKUP_TO_RESTORE" ]; then
         echo -e "${RED}ERROR: No backups found in $BACKUP_DIR${NC}"
         exit 1
     fi
     
-    # Extract date from backup name (supports both naming conventions)
-    BACKUP_DATE=$(basename "$BACKUP_TO_RESTORE" | sed 's/webdev_backup_//' | sed 's/wsl2_backup_//')
+    # The timestamp that ends the folder name is also the one in the archive names
+    BACKUP_DATE="${BACKUP_TO_RESTORE: -19}"
     echo -e "${GREEN}✓ Found latest backup from: $BACKUP_DATE${NC}"
 else
-    # Find specific backup by date (try both naming conventions)
-    if [ -d "$BACKUP_DIR/${BACKUP_PREFIX}_$BACKUP_DATE" ]; then
-        BACKUP_TO_RESTORE="$BACKUP_DIR/${BACKUP_PREFIX}_$BACKUP_DATE"
-    elif [ -d "$BACKUP_DIR/wsl2_backup_$BACKUP_DATE" ]; then
-        BACKUP_TO_RESTORE="$BACKUP_DIR/wsl2_backup_$BACKUP_DATE"
-    else
-        BACKUP_TO_RESTORE="$BACKUP_DIR/${BACKUP_PREFIX}_$BACKUP_DATE"
-    fi
+    # Find specific backup by date. --list shows verified ones as VERIFIED_<date>: accept both forms
+    BACKUP_DATE="${BACKUP_DATE#VERIFIED_}"
+    BACKUP_TO_RESTORE=""
+    for candidate in "${BACKUP_PREFIX}_VERIFIED_$BACKUP_DATE" "${BACKUP_PREFIX}_$BACKUP_DATE" "wsl2_backup_$BACKUP_DATE"; do
+        if [ -d "$BACKUP_DIR/$candidate" ]; then
+            BACKUP_TO_RESTORE="$BACKUP_DIR/$candidate"
+            break
+        fi
+    done
     
     if [ ! -d "$BACKUP_TO_RESTORE" ]; then
         echo -e "${RED}ERROR: Backup for date $BACKUP_DATE not found${NC}"
@@ -185,9 +199,14 @@ else
     echo -e "${GREEN}✓ Found requested backup from: $BACKUP_DATE${NC}"
 fi
 
+# backup.sh fills in this file last, so an empty one means the run was cut short
+if [ -f "$BACKUP_TO_RESTORE/backup_metadata.json" ] && [ ! -s "$BACKUP_TO_RESTORE/backup_metadata.json" ]; then
+    echo -e "${YELLOW}⚠ This backup did not finish: some projects may be missing or incomplete. Use --list to choose another.${NC}"
+fi
+
 # Create restore log
 RESTORE_DATE=$(date +%Y-%m-%d_%H-%M-%S)
-LOG_DIR="$SCRIPT_DIR/logs"
+LOG_DIR="$LOGS_DIR"
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/restore_${RESTORE_DATE}.log"
 
@@ -205,7 +224,10 @@ fi
 
 # Find available projects in the backup
 available_projects=()
-while IFS= read -r line; do available_projects+=("$line"); done < <(find "$BACKUP_TO_RESTORE" -maxdepth 1 -type f -name "*.tar.gz" | sed -n 's/.*\/\([^_]*\)_.*/\1/p' | sort -u)
+while IFS= read -r line; do
+    line=$(basename "$line")
+    available_projects+=("${line%_"$BACKUP_DATE".tar.gz}")
+done < <(find "$BACKUP_TO_RESTORE" -maxdepth 1 -type f -name "*_${BACKUP_DATE}.tar.gz" | sort)
 
 if [ ${#available_projects[@]} -eq 0 ]; then
     # Special handling for dry-run mode
@@ -297,8 +319,8 @@ if [ "$SKIP_VERIFY" != true ]; then
     # Validate each backup file we're about to restore
     validation_failed=false
     for project in "${PROJECTS_TO_RESTORE[@]}"; do
-        project_file=$(find "$BACKUP_TO_RESTORE" -maxdepth 1 -type f -name "${project}_*.tar.gz" | head -1)
-        if [ -n "$project_file" ] && [ -f "$project_file" ]; then
+        project_file="$BACKUP_TO_RESTORE/${project}_${BACKUP_DATE}.tar.gz"
+        if [ -f "$project_file" ]; then
             # Test archive integrity
             if ! tar -tzf "$project_file" >/dev/null 2>&1; then
                 log "ERROR: Backup file appears corrupted: $project_file" "$LOG_FILE"
@@ -349,8 +371,8 @@ fi
 if [ ! -d "$RESTORE_DIR" ]; then
     log "Restore directory does not exist: $RESTORE_DIR" "$LOG_FILE"
     
-    if [ "$SKIP_CONFIRMATION" = true ] || confirm "Restore directory does not exist. Create it?"; then
-        if run_cmd "mkdir -p \"$RESTORE_DIR\"" "$DRY_RUN"; then
+    if [ "$SKIP_CONFIRMATION" = true ] || safe_confirm "Restore directory does not exist. Create it?"; then
+        if run_cmd mkdir -p "$RESTORE_DIR"; then
             log "Created restore directory: $RESTORE_DIR" "$LOG_FILE"
             echo -e "${GREEN}✓ Created restore directory: $RESTORE_DIR${NC}"
         else
@@ -401,80 +423,12 @@ if [ "$SKIP_CONFIRMATION" = false ] && [ "$TEST_ONLY" = false ] && [ "$DRY_RUN" 
     echo -e "${YELLOW}Target restore directory: $RESTORE_DIR${NC}"
     echo -e "${RED}WARNING: Existing files may be overwritten!${NC}"
     
-    if ! confirm "Do you want to continue with the restore?"; then
+    if ! safe_confirm "Do you want to continue with the restore?"; then
         log "Restore cancelled by user" "$LOG_FILE"
         echo -e "${YELLOW}Restore cancelled by user${NC}"
         exit 0
     fi
 fi
-
-# Extract source directory from backup filename
-get_source_from_backup() {
-    local backup_file="$1"
-    local filename=$(basename "$backup_file")
-    
-    # Check if it's a multi-directory format backup (source_project_date.tar.gz)
-    if [[ "$filename" =~ ^([^_]+)_([^_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2})\.tar\.gz$ ]]; then
-        # Multi-directory format: Extract the source directory name
-        echo "${BASH_REMATCH[1]}"
-    else
-        # Legacy format: Use default source
-        echo "webdev"
-    fi
-}
-
-# Extract project name from backup filename
-get_project_from_backup() {
-    local backup_file="$1"
-    local filename=$(basename "$backup_file")
-    
-    # Check if it's a multi-directory format backup (source_project_date.tar.gz)
-    if [[ "$filename" =~ ^([^_]+)_([^_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2})\.tar\.gz$ ]]; then
-        # Multi-directory format: Extract the project name
-        echo "${BASH_REMATCH[2]}"
-    else
-        # Legacy format: Extract just the project name
-        echo "$filename" | sed -E 's/^([^_]+)_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}\.tar\.gz$/\1/'
-    fi
-}
-
-# When restoring, add option to restore to original location based on source directory:
-restore_project() {
-    local backup_file="$1"
-    local destination_dir="$2"
-    
-    # If no destination specified, determine based on source directory
-    if [ -z "$destination_dir" ]; then
-        local source_dir=$(get_source_from_backup "$backup_file")
-        local project=$(get_project_from_backup "$backup_file")
-        
-        # Try to find original location
-        if [ "$source_dir" = "webdev" ] && [ -d "$HOME/webdev" ]; then
-            destination_dir="$HOME/webdev"
-        else
-            # Look for the source directory in default locations
-            for dir in "${DEFAULT_SOURCE_DIRS[@]}"; do
-                if [[ "$dir" == *"$source_dir"* ]] || [[ "$(basename "$dir")" == "$source_dir" ]]; then
-                    destination_dir="$dir"
-                    break
-                fi
-            done
-            
-            # If still not found, prompt user
-            if [ -z "$destination_dir" ]; then
-                echo -e "${YELLOW}Could not automatically determine restore location for $project from $source_dir${NC}"
-                read -p "Enter restore destination directory: " destination_dir
-                
-                if [ -z "$destination_dir" ]; then
-                    echo -e "${RED}No destination specified. Aborting restore.${NC}"
-                    return 1
-                fi
-            fi
-        fi
-    fi
-    
-    # ...existing restore code...
-}
 
 # Process the restore
 section "Starting Restore Process" "$LOG_FILE"
@@ -511,17 +465,6 @@ for project in "${PROJECTS_TO_RESTORE[@]}"; do
             continue
         fi
     fi
-    
-    # Test backup integrity
-    if ! verify_backup "$project_file" "$LOG_FILE"; then
-        log "ERROR: Failed integrity check for: $project_file" "$LOG_FILE"
-        echo -e "${RED}ERROR: Failed integrity check for: $(basename "$project_file")${NC}"
-        FAILED_RESTORES=$((FAILED_RESTORES + 1))
-        continue
-    fi
-    
-    log "Backup integrity verified for: $project" "$LOG_FILE"
-    echo -e "${GREEN}✓ Backup integrity verified for: $project${NC}"
     
     # If we're just testing integrity, continue to next project
     if [ "$TEST_ONLY" = true ]; then
@@ -635,6 +578,8 @@ elif [ "$DRY_RUN" = true ]; then
             fi
         done
     fi
+elif [ "$FAILED_RESTORES" -gt 0 ]; then
+    echo -e "${RED}✗ Restore finished with errors: $FAILED_RESTORES project(s) were NOT restored${NC}"
 else
     echo -e "${GREEN}✓ Restore completed${NC}"
 fi
@@ -679,6 +624,10 @@ fi
 log "Restore record added to history log at $RESTORE_HISTORY_LOG" "$LOG_FILE"
 echo -e "${CYAN}Restore log saved to: $LOG_FILE${NC}"
 echo -e "${CYAN}Finished at: $(date)${NC}\n"
+
+if [ "$DRY_RUN" != true ] && [ "$FAILED_RESTORES" -gt 0 ]; then
+    exit 1
+fi
 
 # Exit gracefully
 echo -e "\n${GREEN}Restore operation completed. Thanks for using WebDev Backup Tool!${NC}"
