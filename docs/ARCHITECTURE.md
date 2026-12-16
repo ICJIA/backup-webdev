@@ -258,7 +258,7 @@ archive/
    - `secure-permissions.sh` - Permission management
 
 3. **Encryption**
-   - AES-256-GCM encryption
+   - AES-256-GCM encryption (not working: `openssl enc` does not support GCM; use an encrypted volume)
    - PBKDF2 key derivation
    - Secure key management
 
@@ -289,7 +289,7 @@ archive/
 
 - **Parallel Compression:** Uses `pigz` when available
 - **Progress Monitoring:** Real-time file size tracking
-- **Incremental Backups:** Only changed files
+- **Incremental Backups:** Only changed files (needs GNU tar)
 - **Exclusion Rules:** Skips `node_modules` automatically
 - **Timeout Protection:** Prevents hanging on large directories
 

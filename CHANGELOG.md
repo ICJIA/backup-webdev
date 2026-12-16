@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- `LISTING FILES...` status while a project's file listing is written
+- `restore.sh --skip-verify`, which the help text already described
+- Warning when restoring from a backup that never finished
+- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (74 in all)
 - Backup comparison tool (`compare-backups.sh`) to show differences between backups
 - Version checking system to ensure script compatibility
 - Backup integrity validation before restore operations
@@ -16,6 +20,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Modular reporting system (split reporting.sh into specialized modules)
 
 ### Changed
+- Backups are much faster: the file listing, which took about 49 of 55 minutes in a typical run, now takes seconds
+- Each project is measured once instead of twice, and verification lists each archive once instead of twice
+- `backup.sh` and `restore.sh` exit 1 when any project fails
+- Incremental and differential backups stop with a clear message when `tar` is not GNU tar
+- Test runs write their logs to `test/logs`, not to the real backup history
+- README brought up to date
 - Refactored `reporting.sh` (1,150 lines) into modular structure:
   - `reporting-html.sh` - HTML report generation
   - `reporting-email.sh` - Email report generation
@@ -26,10 +36,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Documented archived configuration files with warnings
 
 ### Fixed
+- Backups stalling for hours or days on a project with very many files in one folder
+- `restore.sh` could not restore verified backups, cancelled every interactive restore, cut short project names containing an underscore, could not create its destination, and reported failures as completed
+- `--thorough-verify` always failed on macOS
+- Failed projects were not recorded in `failed_backups.log`
+- `setup-alias.sh` could not update an existing alias on macOS
 - Test script source paths after directory restructuring
 - Restore script now validates backup integrity before extraction
 - Error messages now provide actionable solutions
 - Logging format consistency across all scripts
+
+### Security
+- A backup no longer deletes `.txt`, `.log` and `.json` files, or a `structures` folder, that were already in the destination
+- File names are escaped in the HTML report, so a crafted name cannot run as code in the browser
+- Restoring no longer overwrites the checksum saved when the backup was made
+
+### Known issues
+- `encryption.sh` does not work: `openssl enc` does not support AES-256-GCM. Use an encrypted volume
+- `cleanup.sh` does not remove old backups on macOS; use `prune-backups.sh`
+- The menu's Manage Source Directories does not save changes; edit `config.sh`
 
 ## [1.7.0] - 2025-03-30
 
