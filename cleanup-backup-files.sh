@@ -157,47 +157,5 @@ else
     organize_backup_dir "$latest_backup_dir" "$DRY_RUN"
 fi
 
-# Update the quick-backup.sh script to organize files automatically after backup
-if [ "$DRY_RUN" != true ]; then
-    echo -e "${CYAN}Checking quick-backup.sh to add automatic organization...${NC}"
-    
-    if ! grep -q "cleanup-backup-files.sh" "$SCRIPT_DIR/quick-backup.sh"; then
-        echo -e "${YELLOW}Updating quick-backup.sh to automatically organize files after backup...${NC}"
-        
-        # Find where the backup summary is printed
-        LINE_NUM=$(grep -n "Backup completed" "$SCRIPT_DIR/quick-backup.sh" | head -1 | cut -d: -f1)
-        
-        if [ -n "$LINE_NUM" ]; then
-            # Insert the cleanup call before the backup summary
-            TEMP_FILE=$(mktemp)
-            head -n $((LINE_NUM-1)) "$SCRIPT_DIR/quick-backup.sh" > "$TEMP_FILE"
-            echo -e "\n# Organize backup files" >> "$TEMP_FILE"
-            echo "echo \"Organizing backup files...\"" >> "$TEMP_FILE"
-            echo "\"$SCRIPT_DIR/cleanup-backup-files.sh\" --directory \"\$BACKUP_DIR\" > /dev/null" >> "$TEMP_FILE"
-            echo "echo -e \"${GREEN}✓ Backup files organized${NC}\"" >> "$TEMP_FILE"
-            echo "" >> "$TEMP_FILE"
-            tail -n +$LINE_NUM "$SCRIPT_DIR/quick-backup.sh" >> "$TEMP_FILE"
-            
-            # Backup the original file
-            cp "$SCRIPT_DIR/quick-backup.sh" "$SCRIPT_DIR/quick-backup.sh.bak"
-            
-            # Replace with the new file
-            mv "$TEMP_FILE" "$SCRIPT_DIR/quick-backup.sh"
-            chmod +x "$SCRIPT_DIR/quick-backup.sh"
-            
-            echo -e "${GREEN}Updated quick-backup.sh to automatically organize files${NC}"
-        else
-            echo -e "${YELLOW}Could not find appropriate location to update quick-backup.sh${NC}"
-            echo -e "${YELLOW}Please add the following code to quick-backup.sh before the backup summary:${NC}"
-            echo -e "# Organize backup files"
-            echo -e "echo \"Organizing backup files...\""
-            echo -e "\"$SCRIPT_DIR/cleanup-backup-files.sh\" --directory \"\$BACKUP_DIR\" > /dev/null"
-            echo -e "echo -e \"${GREEN}✓ Backup files organized${NC}\""
-        fi
-    else
-        echo -e "${GREEN}quick-backup.sh already includes file organization${NC}"
-    fi
-fi
-
 echo -e "${GREEN}All operations completed successfully.${NC}"
 exit 0

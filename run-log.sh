@@ -35,7 +35,7 @@ start_run_log() {
     RUN_STATE_FILE="$(mktemp -d)/state" && [ "$RUN_STATE_FILE" != "/state" ] || return 1
     RUN_LOG_ACTIVE=true
 
-    run_log "RUN STARTED (process $$, code version $(git -C "$SCRIPT_DIR" describe --always --dirty 2>/dev/null || echo unknown))"
+    run_log "RUN STARTED (WebDev Backup Tool v$VERSION, process $$, commit $(git -C "$SCRIPT_DIR" describe --always --dirty 2>/dev/null || echo unknown))"
     run_log "System: $(uname -srm), bash $BASH_VERSION, $(tar --version 2>/dev/null | head -1)"
     command -v pmset >/dev/null 2>&1 && run_log "Power: $(pmset -g ps 2>/dev/null | head -1)"
     run_log "Destination drive: $(df -h "$BACKUP_DIR" 2>/dev/null | tail -1)"

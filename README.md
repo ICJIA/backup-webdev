@@ -5,7 +5,7 @@
 [![CI](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml/badge.svg)](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20WSL2-blue.svg)](README.md#platform-verification-macos-linux-wsl2)
-[![Tests](https://img.shields.io/badge/tests-85%20passing-brightgreen.svg)](README.md#testing)
+[![Tests](https://img.shields.io/badge/tests-91%20passing-brightgreen.svg)](README.md#testing)
 [![Bash](https://img.shields.io/badge/Bash-3.2%2B-green.svg)](README.md#requirements)
 
 # WebDev Backup Tool
@@ -20,7 +20,7 @@ Clone, run install (sets permissions, creates dirs, checks tools), run tests, ed
 git clone https://github.com/ICJIA/backup-webdev.git
 cd backup-webdev
 ./install.sh                    # Sets chmod +x, creates logs/test, checks tools (decline alias/security prompts if you prefer)
-./run-tests.sh                  # Verify it works (85 tests, no config needed)
+./run-tests.sh                  # Verify it works (91 tests, no config needed)
 ```
 
 Edit `config.sh` — set your **source** and **destination** paths (see [Configuration](#configuration)):
@@ -70,16 +70,16 @@ Tests run with no config (RUNNING_TESTS uses `test/` and `test/backup_out`, and 
 ```bash
 ./run-tests.sh              # Unit + integration + security audit
 ./run-tests.sh --unit       # Unit only (50 tests)
-./run-tests.sh --integration # Integration only (35 tests; 34 with GNU tar)
+./run-tests.sh --integration # Integration only (41 tests; 40 with GNU tar)
 ./run-tests.sh --security   # Security audit only
 ```
 
-**Coverage (85 tests):**
+**Coverage (91 tests):**
 
 | Category | Tests | What's covered |
 |----------|-------|----------------|
 | **Unit (50)** | `format_size` (0 B through GB), `sanitize_input` (basic + strict), `validate_path` (traversal, injection, empty, relative, absolute), `detect_os`, `get_os_version_display`, `get_file_size_bytes` (file + missing), `calculate_checksum` (consistency + SHA256 length), `check_required_tools` (present + missing), `format_time` (seconds/minutes/hours), `capitalize`, `verify_directory` (exists + missing), `find_projects`, `verify_backup` (valid + corrupted archive), `generate_structure_listing` (tree output, and 20,000 files in one folder), `is_safe_config_literal` checks, and `sanitize_cron_backup_options` allow/reject cases | Core utility functions, edge cases, and error paths |
-| **Integration (35)** | Backup dry-run, full backup, backup-file existence, node_modules exclusion, archive integrity (`verify_backup`), source-file presence in archive, **.env and lockfiles included**, restore dry-run, **full backup-and-restore round trips** (verified, unverified, by date, one project, newest), loose files, damaged and unsafe archives, run log (finished, interrupted, killed, drive lost), thorough verification, failed projects, other files in the destination left alone, HTML escaping, config with RUNNING_TESTS | End-to-end backup/restore workflow and configuration |
+| **Integration (41)** | Backup dry-run, full backup, backup-file existence, node_modules exclusion, archive integrity (`verify_backup`), source-file presence in archive, **.env and lockfiles included**, restore dry-run, **full backup-and-restore round trips** (verified, unverified, by date, one project, newest), loose files, damaged and unsafe archives, preflight check (detached drive, missing folder), run log (finished, interrupted, killed, drive lost), thorough verification, failed projects, other files in the destination left alone, HTML escaping, config with RUNNING_TESTS | End-to-end backup/restore workflow and configuration |
 | **Security** | File permissions, sensitive files in git, hardcoded credentials, eval usage, temp file handling | Static analysis of common vulnerabilities |
 
 You can also run `./test-backup.sh` (with `--quick`, `--unit`, or `--integration`) or `npm test`.
@@ -88,7 +88,7 @@ You can also run `./test-backup.sh` (with `--quick`, `--unit`, or `--integration
 
 | Platform | How to verify |
 |----------|---------------|
-| **macOS** | `./run-tests.sh` (all 85 tests), `./backup.sh --quick --dry-run`, `./verify-implementation.sh` |
+| **macOS** | `./run-tests.sh` (all 91 tests), `./backup.sh --quick --dry-run`, `./verify-implementation.sh` |
 | **Linux (Ubuntu)** | Same commands; uses GNU tools (`stat -c`, `date -d`, etc.) |
 | **WSL2** | Same as Linux; use `/mnt/c`, `/mnt/d` etc. for Windows drives (see **Paths by platform** below) |
 
@@ -106,6 +106,24 @@ The app uses `uname -s` to choose the right commands (e.g. BSD vs GNU `find`, `s
 - **Loose files:** each *folder* directly inside a source directory is a project. Files that sit next to those folders are backed up together as `_loose-files-<source folder name>`, and are restored into a folder of that name, so they never overwrite the originals.
 
 - **Not picked up:** hidden folders directly inside a source directory (other than `.ssh`).
+
+## Preflight check
+
+The menu and every backup start with a quick check, and nothing is written until it passes:
+
+```
+Preflight check - WebDev Backup Tool v1.8.0
+  ✓ Drive "Code" is attached
+  ✓ Source folder found: /Volumes/Code/projects (42 projects)
+  ✓ Drive "Backups" is attached
+  ✓ Destination is writable: /Volumes/Backups/webdev
+  ✓ Free space: 858 GB
+  Ready to back up
+```
+
+On macOS it makes sure the drive itself is mounted, not just that a folder with its name exists. In the menu you can plug the drive in and press Enter to check again. It warns, without stopping, if there is less free space than the last backup used, or if the source holds no projects.
+
+Run it on its own with `./preflight.sh` or `webback --preflight`. `webback --version` shows the version.
 
 ## Logs
 
@@ -210,7 +228,8 @@ If your change affects platform-specific behavior, validate at least one of:
 | `webdev-backup.sh` | Main menu |
 | `backup.sh`, `restore.sh`, `quick-backup.sh` | Backup and restore |
 | `prune-backups.sh` | Prune old backups (keep 5 latest or delete one by one) |
-| `config.sh`, `utils.sh`, `fs.sh`, `ui.sh` | Config and shared modules |
+| `preflight.sh` | Check drives, folders and free space |
+| `config.sh`, `utils.sh`, `fs.sh`, `ui.sh`, `run-log.sh` | Config and shared modules |
 | `utils-os.sh`, `utils-time.sh`, `utils-path.sh`, `utils-format.sh` | Utils submodules (sourced by utils.sh) |
 | `parse-backup-args.sh` | CLI parsing for backup.sh |
 | `configure-cron.sh` | Cron schedules (uses mktemp) |

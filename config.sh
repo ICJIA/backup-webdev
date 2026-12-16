@@ -153,7 +153,7 @@ DEFAULT_VERIFY_BACKUP=true
 # ==================================================================================
 
 # Version and paths (required by scripts)
-VERSION="1.7.0"
+VERSION="1.8.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FIRST_RUN_MARKER="$SCRIPT_DIR/.configured"
 
@@ -204,12 +204,15 @@ fi
 # Derived defaults (only reached when config is valid)
 DEFAULT_SOURCE_DIR="${DEFAULT_SOURCE_DIRS[0]}"
 
-# Ensure backup directory exists and is writable
-if [ ! -d "$DEFAULT_BACKUP_DIR" ]; then
+# Ensure backup directory exists and is writable. Scripts that run the fuller preflight check
+# (preflight.sh) set PREFLIGHT=true and report problems themselves.
+if [ "${PREFLIGHT:-false}" = true ]; then
+    :
+elif [ ! -d "$DEFAULT_BACKUP_DIR" ]; then
     if ! mkdir -p "$DEFAULT_BACKUP_DIR" 2>/dev/null; then
         echo ""
         echo "ERROR: Could not create backup directory: $DEFAULT_BACKUP_DIR"
-        echo "  Check permissions or choose a different path in: ${_config_file}"
+        echo "  Is the drive attached? If so, check permissions or choose a different path in: ${_config_file}"
         echo ""
         exit 1
     fi

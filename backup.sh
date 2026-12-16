@@ -7,6 +7,7 @@
 
 # Source the shared modules
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFLIGHT=true  # config.sh leaves the drive checks to preflight.sh
 source "$SCRIPT_DIR/config.sh"
 source "$SCRIPT_DIR/utils.sh"  # Contains check_required_tools and other utility functions
 source "$SCRIPT_DIR/ui.sh"
@@ -35,6 +36,7 @@ VERIFY_EXPLICITLY_SET=false  # True if --verify/--no-verify/--thorough-verify pa
 LOOSE_STAGE=""          # Private temp folder for loose files; trap cleans on exit
 
 source "$SCRIPT_DIR/run-log.sh"
+source "$SCRIPT_DIR/preflight.sh"
 
 on_exit() {
     local status=$? pid
@@ -77,18 +79,24 @@ fi
 # For backward compatibility
 SOURCE_DIR="${SOURCE_DIRS[0]}"
 
-# Verify source directories exist
-for dir in "${SOURCE_DIRS[@]}"; do
-    if [[ ! -d "$dir" ]]; then
-        echo -e "${RED}ERROR: Source directory does not exist: $dir${NC}"
-        echo "Please specify a valid source directory using the -s option"
-        exit 1
-    fi
-done
-
 # Set backup directory (use custom if provided, otherwise default from config.sh)
 if [ -n "$CUSTOM_BACKUP_DIR" ]; then
     BACKUP_DIR="$CUSTOM_BACKUP_DIR"
+fi
+
+# Check drives and folders before anything is written. Quiet in silent mode unless there is a problem
+PREFLIGHT_OUTPUT=$(mktemp) || exit 1
+if run_preflight "$BACKUP_DIR" "${SOURCE_DIRS[@]}" > "$PREFLIGHT_OUTPUT"; then
+    [ "$SHOW_PROGRESS" != true ] || cat "$PREFLIGHT_OUTPUT"
+    rm -f "$PREFLIGHT_OUTPUT"
+else
+    cat "$PREFLIGHT_OUTPUT"
+    rm -f "$PREFLIGHT_OUTPUT"
+    echo "No files were backed up."
+    if [ "$DRY_RUN" != true ]; then
+        { echo "$(date '+%Y-%m-%d %H:%M:%S') - BACKUP NOT STARTED:"; printf '%s' "$PREFLIGHT_SUMMARY" | grep '✗' | sed 's/^/  /'; } >> "$LOGS_DIR/failed_backups.log"
+    fi
+    exit 1
 fi
 
 # Verify backup directory. In dry-run we must not create or write anything.
@@ -150,6 +158,9 @@ START_TIME=$(date '+%Y-%m-%d %H:%M:%S')
 START_TIME_SECONDS=$(date +%s)
 
 # Start logging
+if [ "$DRY_RUN" != true ]; then
+    while IFS= read -r line; do [ -z "$line" ] || run_log "Preflight: $line"; done <<< "$PREFLIGHT_SUMMARY"
+fi
 log "Starting backup script" "$LOG_FILE" "$SILENT_MODE"
 log "Source directories: ${SOURCE_DIRS[*]}" "$LOG_FILE" "$SILENT_MODE"
 if [ "${SOURCE_DIRS[*]}" = "${DEFAULT_SOURCE_DIRS[*]}" ]; then

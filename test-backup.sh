@@ -443,6 +443,34 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             ! STUB_ACTION='mv \"$RT_DIR/gone_dst\" \"$RT_DIR/gone_away\" 2>/dev/null; sleep 4' HEARTBEAT_SECONDS=1 PATH=\"$RT_DIR/stubtar:$PATH\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/gone_dst\" &&
             grep -q 'Still working: alpha, compressing' \"$RUN_LOG\" && grep -q 'Backup drive is not reachable' \"$RUN_LOG\"
         "
+        run_test "Version: shown by the preflight check, and the same in package.json" "
+            v=\$(sed -n 's/^VERSION=\"\(.*\)\"/\1/p' \"$SCRIPT_DIR/config.sh\")
+            grep -q \"\\\"version\\\": \\\"\$v\\\"\" \"$SCRIPT_DIR/package.json\" && $SCRIPT_DIR/preflight.sh | grep -q \"v\$v\"
+        "
+        run_test "Preflight: passes when the source and destination are there" "
+            $SCRIPT_DIR/preflight.sh \"$RT_DIR/log_dst\" \"$RT_DIR/src\" | grep -q 'Ready to back up'
+        "
+        # A plain folder where the drive should be: the drive itself is not mounted
+        mkdir -p "$RT_DIR/vols/ssd/backups"
+        run_test "Preflight: a detached drive stops the backup before anything is written" "
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/vols/ssd/backups\" > \"$RT_DIR/pre.txt\" 2>&1 &&
+            grep -q 'Drive \"ssd\" is not attached' \"$RT_DIR/pre.txt\" && [ -z \"\$(ls -A \"$RT_DIR/vols/ssd/backups\")\" ] &&
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/backup.sh --silent --source \"$RT_DIR/src\" --destination \"$RT_DIR/vols/other/backups\" &&
+            [ ! -e \"$RT_DIR/vols/other\" ]
+        "
+        run_test "Preflight: sees through links, and a folder that cannot take files" "
+            ln -s \"$RT_DIR/vols/ssd\" \"$RT_DIR/shortcut\" && mkdir -p \"$RT_DIR/noenter\" && chmod 600 \"$RT_DIR/noenter\"
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/preflight.sh \"$RT_DIR/shortcut/backups/new\" \"$RT_DIR/src\" &&
+            ! $SCRIPT_DIR/preflight.sh \"$RT_DIR/noenter\" \"$RT_DIR/src\"
+            status=\$?; chmod 700 \"$RT_DIR/noenter\"; [ \$status -eq 0 ]
+        "
+        run_test "quick-backup.sh is the same backup, with the same checks" "
+            ! VOLUMES_ROOT=\"$RT_DIR/vols\" $SCRIPT_DIR/quick-backup.sh --source \"$RT_DIR/src\" --destination \"$RT_DIR/vols/ssd/backups\" &&
+            [ -z \"\$(ls -A \"$RT_DIR/vols/ssd/backups\")\" ]
+        "
+        run_test "Preflight: a missing source folder is named" "
+            ! $SCRIPT_DIR/preflight.sh \"$RT_DIR/log_dst\" \"$RT_DIR/no_such_webdev\" > \"$RT_DIR/pre.txt\" 2>&1 && grep -q 'Source folder not found: .*no_such_webdev' \"$RT_DIR/pre.txt\"
+        "
         run_test "Thorough verification passes on a good backup" "
             $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
             ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"
