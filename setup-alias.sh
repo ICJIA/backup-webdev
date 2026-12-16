@@ -44,7 +44,10 @@ if grep -q "alias webback=" ~/.zshrc; then
     echo -e "\033[0;33mAlias already exists in ~/.zshrc\033[0m"
     # Update existing alias - escape the replacement string to prevent command injection
     escaped_alias_line=$(printf "%s" "$ALIAS_LINE" | sed 's/[\/&]/\\&/g')
-    sed -i.bak "s|alias webback=.*|$escaped_alias_line|" ~/.zshrc && rm -f ~/.zshrc.bak
+    # Not sed -i: its syntax differs between macOS and Linux. Writing back keeps the file's permissions
+    new_zshrc=$(mktemp) || exit 1
+    sed "s|alias webback=.*|$escaped_alias_line|" ~/.zshrc > "$new_zshrc" && [ -s "$new_zshrc" ] && cat "$new_zshrc" > ~/.zshrc
+    rm -f "$new_zshrc"
     echo -e "\033[0;32mUpdated existing alias to point to: $MAIN_SCRIPT\033[0m"
 else
     # Add the alias to ~/.zshrc

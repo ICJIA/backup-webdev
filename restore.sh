@@ -434,16 +434,22 @@ fi
 # one folder, with no absolute or ".." paths. Runs on every restore, --skip-verify included.
 # Prints the number of entries. (Symlinks need no check: tar does not extract through them by default.)
 check_archive_paths() {
-    local archive="$1" project="$2" list tops
+    local archive="$1" project="$2" list tops expected probe
     list=$(mktemp) || return 1
     # A damaged archive is only let through when the user asked to skip verification
     if ! tar -tzf "$archive" > "$list" 2>/dev/null && [ "$SKIP_VERIFY" != true ]; then
         rm -f "$list"; return 1
     fi
     tops=$(LC_ALL=C cut -d/ -f1 "$list" | LC_ALL=C sort -u)
-    # tar lists unusual characters as backslash escapes, so such a name cannot be compared literally
+    # tar lists unusual characters as backslash escapes: get the name the way this tar would list it
+    expected="$project"
+    if [[ "$tops" == *\\* ]]; then
+        probe=$(mktemp -d) && mkdir "$probe/$project" &&
+            expected=$(tar -cf - -C "$probe" -- "$project" 2>/dev/null | tar -tf - 2>/dev/null | head -1 | cut -d/ -f1)
+        rmdir "$probe/$project" "$probe" 2>/dev/null
+    fi
     if [ "$(printf '%s\n' "$tops" | grep -c .)" -ne 1 ] || LC_ALL=C grep -qE '^/|(^|/)\.\.(/|$)' "$list" ||
-        { [ "$tops" != "$project" ] && [[ "$tops" != *\\* ]]; }; then
+        [ "$tops" != "$expected" ]; then
         rm -f "$list"; return 1
     fi
     wc -l < "$list" | tr -d ' '
@@ -501,6 +507,20 @@ for project in "${PROJECTS_TO_RESTORE[@]}"; do
     
     # Create project directory in restore location
     project_restore_dir="$RESTORE_DIR/$project"
+    
+    # Never write through a symlink: it could lead outside the restore folder
+    link_check="$project_restore_dir"
+    rest="$FILE_NAME"
+    while [ ! -L "$link_check" ] && [[ "$rest" == */* ]]; do
+        link_check="$link_check/${rest%%/*}"
+        rest="${rest#*/}"
+    done
+    if [ -L "$link_check" ]; then
+        log "ERROR: Not restoring through a symbolic link: $link_check" "$LOG_FILE"
+        echo -e "${RED}ERROR: Not restoring $project: $link_check is a symbolic link${NC}"
+        FAILED_RESTORES=$((FAILED_RESTORES + 1))
+        continue
+    fi
     
     if [ "$DRY_RUN" = true ]; then
         log "DRY RUN: Would create directory: $project_restore_dir" "$LOG_FILE"
@@ -587,7 +607,9 @@ echo "- Failed restores: $FAILED_RESTORES"
 echo "- Total files restored: $TOTAL_FILES"
 echo "- Restore location: $RESTORE_DIR"
 
-if [ "$TEST_ONLY" = true ]; then
+if [ "$TEST_ONLY" = true ] && [ "$FAILED_RESTORES" -gt 0 ]; then
+    echo -e "${RED}✗ Test found problems in $FAILED_RESTORES project(s). No files were restored.${NC}"
+elif [ "$TEST_ONLY" = true ]; then
     echo -e "${GREEN}✓ Test completed successfully. No files were restored.${NC}"
 elif [ "$DRY_RUN" = true ]; then
     echo -e "${YELLOW}DRY RUN COMPLETED: No files were actually restored${NC}"

@@ -214,23 +214,33 @@ done
 
 # Files that sit directly in a source directory belong to no project: back them up as one of their own
 LOOSE_FAILURES=0
+loose_total=0
 if [ "$DRY_RUN" = true ]; then
     for dir in "${SOURCE_DIRS[@]}"; do
         loose_count=$(find "$dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) | wc -l | tr -d ' ')
+        loose_total=$((loose_total + loose_count))
         [ "$loose_count" -eq 0 ] || echo "DRY RUN: Would also back up $loose_count loose file(s) in $dir"
     done
 else
+    taken_names=""
+    for proj in "${projects[@]}"; do taken_names+="$(basename "$proj")"$'\n'; done
     LOOSE_STAGE=$(mktemp -d) || handle_error 1 "Could not create a temporary folder" "$LOG_FILE" "$SILENT_MODE"
     for dir in "${SOURCE_DIRS[@]}"; do
-        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE"); then
+        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE" "$taken_names"); then
             LOOSE_FAILURES=$((LOOSE_FAILURES + 1))
             echo -e "${RED}ERROR: Some loose files in $dir could not be read and are not in this backup${NC}"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: loose files in $dir could not all be copied" >> "${LOGS_DIR}/failed_backups.log"
         fi
         if [ -n "$loose_path" ]; then
             projects+=("$loose_path")
             echo "$dir" > "$LOOSE_STAGE/$(basename "$loose_path").source"
         fi
     done
+fi
+
+if [ ${#projects[@]} -eq 0 ] && [ "$loose_total" -gt 0 ]; then
+    echo "DRY RUN COMPLETED: no project folders found, only loose files"
+    exit 0
 fi
 
 if [ ${#projects[@]} -eq 0 ]; then

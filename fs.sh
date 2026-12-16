@@ -335,22 +335,28 @@ generate_structure_listing() {
 # Copy the files that sit directly in a source directory, beside the project folders, into one folder
 # that is then backed up like any project. Prints that folder, or nothing when there are no such files.
 # Returns 1 if any file could not be copied. The caller removes stage_dir.
-# Usage: stage_loose_files "/source/dir" "/private/stage/dir"
+# taken_names: names already used by real projects, one per line, so neither archive replaces the other.
+# Usage: stage_loose_files "/source/dir" "/private/stage/dir" "$taken_names"
 stage_loose_files() {
     local source_dir=$1
     local stage_dir=$2
-    local name target
+    local taken_names=${3:-}
+    local name base n=1 file failed=0
 
     [ -n "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print 2>/dev/null | head -1)" ] || return 0
-    name="_loose-files-$(basename "$source_dir")"
-    target="$stage_dir/$name"
-    # Two source directories can share a name
-    while [ -e "$target" ]; do target="${target}-2"; done
-    mkdir -p "$target" || return 1
-    echo "$target"
-    find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec cp -RpP {} "$target/" \; 2>/dev/null
-    [ "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec echo x \; | wc -l)" -eq \
-      "$(find "$target" -maxdepth 1 -mindepth 1 -exec echo x \; | wc -l)" ]
+    base="_loose-files-$(basename "$source_dir")"
+    name="$base"
+    # Two source directories can share a name too. Ignore case, as many backup drives do
+    while [ -e "$stage_dir/$name" ] || printf '%s\n' "$taken_names" | grep -qixF -- "$name"; do
+        n=$((n + 1))
+        name="$base-$n"
+    done
+    mkdir -p "$stage_dir/$name" || return 1
+    echo "$stage_dir/$name"
+    while IFS= read -r -d '' file; do
+        cp -RpP "$file" "$stage_dir/$name/" 2>/dev/null || failed=1
+    done < <(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print0)
+    return $failed
 }
 
 # Find projects in a directory
