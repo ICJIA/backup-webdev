@@ -430,6 +430,26 @@ if [ "$SKIP_CONFIRMATION" = false ] && [ "$TEST_ONLY" = false ] && [ "$DRY_RUN" 
     fi
 fi
 
+# Check that an archive can only write inside its own project folder: every path must start with that
+# one folder, with no absolute or ".." paths. Runs on every restore, --skip-verify included.
+# Prints the number of entries. (Symlinks need no check: tar does not extract through them by default.)
+check_archive_paths() {
+    local archive="$1" project="$2" list tops
+    list=$(mktemp) || return 1
+    # A damaged archive is only let through when the user asked to skip verification
+    if ! tar -tzf "$archive" > "$list" 2>/dev/null && [ "$SKIP_VERIFY" != true ]; then
+        rm -f "$list"; return 1
+    fi
+    tops=$(LC_ALL=C cut -d/ -f1 "$list" | LC_ALL=C sort -u)
+    # tar lists unusual characters as backslash escapes, so such a name cannot be compared literally
+    if [ "$(printf '%s\n' "$tops" | grep -c .)" -ne 1 ] || LC_ALL=C grep -qE '^/|(^|/)\.\.(/|$)' "$list" ||
+        { [ "$tops" != "$project" ] && [[ "$tops" != *\\* ]]; }; then
+        rm -f "$list"; return 1
+    fi
+    wc -l < "$list" | tr -d ' '
+    rm -f "$list"
+}
+
 # Process the restore
 section "Starting Restore Process" "$LOG_FILE"
 echo -e "\n${CYAN}Starting Restore Process...${NC}"
@@ -464,6 +484,13 @@ for project in "${PROJECTS_TO_RESTORE[@]}"; do
             FAILED_RESTORES=$((FAILED_RESTORES + 1))
             continue
         fi
+    fi
+    
+    if ! file_count=$(check_archive_paths "$project_file" "$project"); then
+        log "ERROR: Archive is damaged or holds paths outside $project: $project_file" "$LOG_FILE"
+        echo -e "${RED}ERROR: Not restoring $(basename "$project_file"): it is damaged or holds paths outside its project folder${NC}"
+        FAILED_RESTORES=$((FAILED_RESTORES + 1))
+        continue
     fi
     
     # If we're just testing integrity, continue to next project
@@ -529,8 +556,6 @@ for project in "${PROJECTS_TO_RESTORE[@]}"; do
         else
             echo -e "${CYAN}Restoring project: $project...${NC}"
             
-            # Count files before extraction for progress
-            file_count=$(tar -tzf "$project_file" | wc -l)
             log "Project has approximately $file_count files" "$LOG_FILE"
             
             # Extract with progress indicator

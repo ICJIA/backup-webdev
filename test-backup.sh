@@ -367,6 +367,15 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             for f in \"$RT_DIR/damaged\"/*/alpha_2*.tar.gz; do echo junk > \"\$f\"; done
             ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/damaged\" -d \"$RT_DIR/out_damaged\" -y
         "
+        run_test "Restore refuses an archive that writes outside its project" "
+            bad=\"$RT_DIR/crafted/webdev_backup_2026-01-01_00-00-00\"; mkdir -p \"\$bad\" \"$RT_DIR/crafted_out\"
+            tar -czf \"\$bad/alpha_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src\" alpha alpha_two
+            tar -czf \"\$bad/other_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src\" alpha_two
+            tar -czPf \"\$bad/up_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src/alpha\" ../alpha_two/b.txt
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/crafted\" -d \"$RT_DIR/crafted_out\" -y &&
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/crafted\" -d \"$RT_DIR/crafted_out\" -y --skip-verify &&
+            [ -z \"\$(find \"$RT_DIR/crafted_out\" -type f)\" ]
+        "
         run_test "Thorough verification passes on a good backup" "
             $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
             ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"

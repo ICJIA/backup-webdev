@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `LISTING FILES...` status while a project's file listing is written
 - `restore.sh --skip-verify`, which the help text already described
 - Warning when restoring from a backup that never finished
-- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (74 in all)
+- Tests for complete backup-and-restore round trips, failed projects, large folders and report escaping (75 in all)
 - Backup comparison tool (`compare-backups.sh`) to show differences between backups
 - Version checking system to ensure script compatibility
 - Backup integrity validation before restore operations
@@ -49,6 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Security
 - A backup no longer deletes `.txt`, `.log` and `.json` files, or a `structures` folder, that were already in the destination
 - File names are escaped in the HTML report, so a crafted name cannot run as code in the browser
+- Every restore, even with `--skip-verify`, refuses an archive that would write outside its project folder
 - Restoring no longer overwrites the checksum saved when the backup was made
 
 ### Known issues
