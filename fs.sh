@@ -332,6 +332,27 @@ generate_structure_listing() {
         }'
 }
 
+# Copy the files that sit directly in a source directory, beside the project folders, into one folder
+# that is then backed up like any project. Prints that folder, or nothing when there are no such files.
+# Returns 1 if any file could not be copied. The caller removes stage_dir.
+# Usage: stage_loose_files "/source/dir" "/private/stage/dir"
+stage_loose_files() {
+    local source_dir=$1
+    local stage_dir=$2
+    local name target
+
+    [ -n "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print 2>/dev/null | head -1)" ] || return 0
+    name="_loose-files-$(basename "$source_dir")"
+    target="$stage_dir/$name"
+    # Two source directories can share a name
+    while [ -e "$target" ]; do target="${target}-2"; done
+    mkdir -p "$target" || return 1
+    echo "$target"
+    find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec cp -RpP {} "$target/" \; 2>/dev/null
+    [ "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -exec echo x \; | wc -l)" -eq \
+      "$(find "$target" -maxdepth 1 -mindepth 1 -exec echo x \; | wc -l)" ]
+}
+
 # Find projects in a directory
 find_projects() {
     local source_dir=$1

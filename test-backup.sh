@@ -376,6 +376,23 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/crafted\" -d \"$RT_DIR/crafted_out\" -y --skip-verify &&
             [ -z \"\$(find \"$RT_DIR/crafted_out\" -type f)\" ]
         "
+        run_test "Loose files beside the projects are backed up and restored" "
+            mkdir -p \"$RT_DIR/loose/app\" && echo code > \"$RT_DIR/loose/app/x.js\" &&
+            echo KEY=1 > \"$RT_DIR/loose/.env\" && echo note > \"$RT_DIR/loose/my notes.md\" &&
+            $SCRIPT_DIR/backup.sh --silent --verify --source \"$RT_DIR/loose\" --destination \"$RT_DIR/loose_dst\" &&
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/loose_dst\" -d \"$RT_DIR/loose_out\" -y &&
+            diff -r \"$RT_DIR/loose/app\" \"$RT_DIR/loose_out/app\" &&
+            diff \"$RT_DIR/loose/.env\" \"$RT_DIR/loose_out/_loose-files-loose/.env\" &&
+            diff \"$RT_DIR/loose/my notes.md\" \"$RT_DIR/loose_out/_loose-files-loose/my notes.md\" &&
+            grep -q \"$RT_DIR/loose/_loose-files-loose,\" \"$RT_DIR/loose_dst\"/*/backup_stats.txt
+        "
+        run_test "A loose file that cannot be read makes the backup fail" "
+            chmod 000 \"$RT_DIR/loose/.env\"
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/loose\" --destination \"$RT_DIR/loose_bad\"
+            status=\$?
+            chmod 644 \"$RT_DIR/loose/.env\"
+            [ \$status -ne 0 ]
+        "
         run_test "Thorough verification passes on a good backup" "
             $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
             ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"

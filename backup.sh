@@ -32,7 +32,9 @@ QUICK_BACKUP=false     # --quick: same as silent but show per-folder progress li
 EXCLUDE_FILE=""        # Temp file for exclusions; trap cleans on exit
 VERIFY_EXPLICITLY_SET=false  # True if --verify/--no-verify/--thorough-verify passed
 
-trap 'rm -f "${EXCLUDE_FILE}" 2>/dev/null' EXIT
+LOOSE_STAGE=""          # Private temp folder for loose files; trap cleans on exit
+
+trap 'rm -f "${EXCLUDE_FILE}" 2>/dev/null; [ -z "${LOOSE_STAGE}" ] || rm -rf "${LOOSE_STAGE}"' EXIT
 
 # Parse command line arguments
 source "$SCRIPT_DIR/parse-backup-args.sh"
@@ -210,6 +212,27 @@ for dir in "${SOURCE_DIRS[@]}"; do
     fi
 done
 
+# Files that sit directly in a source directory belong to no project: back them up as one of their own
+LOOSE_FAILURES=0
+if [ "$DRY_RUN" = true ]; then
+    for dir in "${SOURCE_DIRS[@]}"; do
+        loose_count=$(find "$dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) | wc -l | tr -d ' ')
+        [ "$loose_count" -eq 0 ] || echo "DRY RUN: Would also back up $loose_count loose file(s) in $dir"
+    done
+else
+    LOOSE_STAGE=$(mktemp -d) || handle_error 1 "Could not create a temporary folder" "$LOG_FILE" "$SILENT_MODE"
+    for dir in "${SOURCE_DIRS[@]}"; do
+        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE"); then
+            LOOSE_FAILURES=$((LOOSE_FAILURES + 1))
+            echo -e "${RED}ERROR: Some loose files in $dir could not be read and are not in this backup${NC}"
+        fi
+        if [ -n "$loose_path" ]; then
+            projects+=("$loose_path")
+            echo "$dir" > "$LOOSE_STAGE/$(basename "$loose_path").source"
+        fi
+    done
+fi
+
 if [ ${#projects[@]} -eq 0 ]; then
     handle_error 2 "No projects found in ${SOURCE_DIRS[*]}" "$LOG_FILE" "$SILENT_MODE"
 fi
@@ -357,7 +380,7 @@ fi
 TOTAL_SRC_SIZE=0
 TOTAL_BACKUP_SIZE=0
 SUCCESSFUL_PROJECTS=0
-FAILED_PROJECTS=0
+FAILED_PROJECTS=$LOOSE_FAILURES
 
 # Process each project
 for project_path in "${projects[@]}"; do
@@ -504,7 +527,12 @@ for project_path in "${projects[@]}"; do
         generate_structure_listing "$project" "$project_path" > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
         
         # Add to stats file with full project path and structure file location
-        echo "$project,$project_path,$PROJECT_SRC_SIZE,$ARCHIVE_SIZE,$RATIO,$PROJECT_STRUCTURE_FILE" >> "$STATS_FILE"
+        # (loose files are read from a temporary copy: record where they really live)
+        stats_path="$project_path"
+        if [ -n "$LOOSE_STAGE" ] && [ "$(dirname "$project_path")" = "$LOOSE_STAGE" ]; then
+            stats_path="$(cat "$LOOSE_STAGE/$project.source")/$project"
+        fi
+        echo "$project,$stats_path,$PROJECT_SRC_SIZE,$ARCHIVE_SIZE,$RATIO,$PROJECT_STRUCTURE_FILE" >> "$STATS_FILE"
         
         # Verify backup if requested
         if [ "$VERIFY_BACKUP" = true ]; then
