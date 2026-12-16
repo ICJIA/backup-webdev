@@ -9,7 +9,8 @@ TEST_DIR="${TEST_DIR:-$SCRIPT_DIR/test}"
 if [ -f "$SCRIPT_DIR/config.sh" ]; then
     export RUNNING_TESTS=1 2>/dev/null
     source "$SCRIPT_DIR/config.sh" 2>/dev/null || true
-    LOGS_DIR="${LOGS_DIR:-$SCRIPT_DIR/logs}"
+    # RUNNING_TESTS only skips the config checks here: always list the real logs
+    LOGS_DIR="$SCRIPT_DIR/logs"
     TEST_DIR="${TEST_DIR:-$SCRIPT_DIR/test}"
 fi
 

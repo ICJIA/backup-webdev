@@ -191,6 +191,27 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "unit" ]; then
         run_test "Verify backup: corrupted archive fails" "echo 'not_a_tar' > \"$TEST_DIR/bad.tar.gz\" && ! verify_backup \"$TEST_DIR/bad.tar.gz\""
     fi
 
+    # --- generate_structure_listing (one pass: must stay fast in folders with many files) ---
+    STRUCT_DIR="$TEST_DIR/structure_test_$$"
+    mkdir -p "$STRUCT_DIR/proj/src/deep" "$STRUCT_DIR/proj/node_modules/pkg" "$STRUCT_DIR/proj/with space"
+    touch "$STRUCT_DIR/proj/a.txt" "$STRUCT_DIR/proj/.env" "$STRUCT_DIR/proj/.hidden" \
+        "$STRUCT_DIR/proj/src/one.js" "$STRUCT_DIR/proj/src/two.js" "$STRUCT_DIR/proj/src/deep/x.js" \
+        "$STRUCT_DIR/proj/node_modules/pkg/index.js" "$STRUCT_DIR/proj/with space/my file.txt"
+    printf '%s\n' "Structure of proj ($STRUCT_DIR/proj):" "----------------------------------------" \
+        "proj/" ".env" "a.txt" "src/" "├── deep/" "│   └── x.js" "├── one.js" "└── two.js" \
+        "with space/" "└── my file.txt" > "$STRUCT_DIR/expected.txt"
+    run_test "Structure listing: expected tree, no node_modules or hidden files" "generate_structure_listing proj \"$STRUCT_DIR/proj\" | diff - \"$STRUCT_DIR/expected.txt\""
+
+    mkdir -p "$STRUCT_DIR/big/clips"
+    (cd "$STRUCT_DIR/big/clips" && seq -f 'clip%06g.mp3' 1 20000 | xargs touch)
+    run_test "Structure listing: 20,000 files in one folder takes seconds" "
+        start=\$(date +%s)
+        lines=\$(generate_structure_listing big \"$STRUCT_DIR/big\" | wc -l | tr -d ' ')
+        elapsed=\$((\$(date +%s) - start))
+        [ \"\$lines\" -eq 20004 ] && [ \"\$elapsed\" -lt 20 ]
+    "
+    rm -rf "$STRUCT_DIR"
+
     # --- files_differ (moved to utils-path.sh) ---
     run_test "files_differ: identical files" "echo 'same' > \"$TEST_DIR/f1.txt\" && cp \"$TEST_DIR/f1.txt\" \"$TEST_DIR/f2.txt\" && ! files_differ \"$TEST_DIR/f1.txt\" \"$TEST_DIR/f2.txt\""
     run_test "files_differ: different files" "echo 'aaa' > \"$TEST_DIR/d1.txt\" && echo 'bbb' > \"$TEST_DIR/d2.txt\" && files_differ \"$TEST_DIR/d1.txt\" \"$TEST_DIR/d2.txt\""
@@ -311,6 +332,122 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             rm -rf \"\$restore_dir\"
             [ -n \"\$found\" ]
         "
+
+        # --- Full round trip through restore.sh, for verified and unverified backups ---
+        RT_DIR="$TEST_DIR/roundtrip_$$"
+        mkdir -p "$RT_DIR/src/alpha" "$RT_DIR/src/under_score_app/(group)" "$RT_DIR/src/alpha_two"
+        echo "alpha" > "$RT_DIR/src/alpha/a.txt"
+        echo "two" > "$RT_DIR/src/alpha_two/b.txt"
+        echo "page" > "$RT_DIR/src/under_score_app/(group)/page.js"
+        echo "html" > "$RT_DIR/src/alpha/<img src=x>.txt"
+        for mode in --verify --no-verify; do
+            run_test "Restore round trip ($mode): every file comes back" "
+                $SCRIPT_DIR/backup.sh --silent $mode --source \"$RT_DIR/src\" --destination \"$RT_DIR/dst$mode\" &&
+                $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst$mode\" -d \"$RT_DIR/out$mode\" -y &&
+                diff -r \"$RT_DIR/src\" \"$RT_DIR/out$mode\"
+            "
+        done
+        run_test "Restore one project, answering the prompt" "
+            echo y | $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR\" --project alpha &&
+            diff -r \"$RT_DIR/src/alpha\" \"$RT_DIR/alpha\"
+        "
+        run_test "Restore by date finds a verified backup" "
+            stamp=\$(ls \"$RT_DIR/dst--verify\" | sed -n 's/^webdev_backup_VERIFIED_//p' | head -1)
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR/bydate\" -y --backup-date \"\$stamp\" &&
+            diff -r \"$RT_DIR/src\" \"$RT_DIR/bydate\"
+        "
+        run_test "Restore picks the newest backup, verified or not" "
+            mkdir -p \"$RT_DIR/mixed/webdev_backup_VERIFIED_2020-01-01_00-00-00\" &&
+            cp -R \"$RT_DIR/dst--no-verify\"/webdev_backup_* \"$RT_DIR/mixed/\" &&
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/mixed\" -d \"$RT_DIR/newest\" -y &&
+            diff -r \"$RT_DIR/src\" \"$RT_DIR/newest\"
+        "
+        run_test "Restore of a damaged archive reports failure" "
+            cp -R \"$RT_DIR/dst--verify\" \"$RT_DIR/damaged\" &&
+            for f in \"$RT_DIR/damaged\"/*/alpha_2*.tar.gz; do echo junk > \"\$f\"; done
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/damaged\" -d \"$RT_DIR/out_damaged\" -y
+        "
+        run_test "Restore refuses an archive that writes outside its project" "
+            bad=\"$RT_DIR/crafted/webdev_backup_2026-01-01_00-00-00\"; mkdir -p \"\$bad\" \"$RT_DIR/crafted_out\"
+            tar -czf \"\$bad/alpha_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src\" alpha alpha_two
+            tar -czf \"\$bad/other_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src\" alpha_two
+            tar -czPf \"\$bad/up_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/src/alpha\" ../alpha_two/b.txt
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/crafted\" -d \"$RT_DIR/crafted_out\" -y &&
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/crafted\" -d \"$RT_DIR/crafted_out\" -y --skip-verify &&
+            [ -z \"\$(find \"$RT_DIR/crafted_out\" -type f)\" ]
+        "
+        run_test "Loose files beside the projects are backed up and restored" "
+            mkdir -p \"$RT_DIR/loose/app\" && echo code > \"$RT_DIR/loose/app/x.js\" &&
+            echo KEY=1 > \"$RT_DIR/loose/.env\" && echo note > \"$RT_DIR/loose/my notes.md\" &&
+            $SCRIPT_DIR/backup.sh --silent --verify --source \"$RT_DIR/loose\" --destination \"$RT_DIR/loose_dst\" &&
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/loose_dst\" -d \"$RT_DIR/loose_out\" -y &&
+            diff -r \"$RT_DIR/loose/app\" \"$RT_DIR/loose_out/app\" &&
+            diff \"$RT_DIR/loose/.env\" \"$RT_DIR/loose_out/_loose-files-loose/.env\" &&
+            diff \"$RT_DIR/loose/my notes.md\" \"$RT_DIR/loose_out/_loose-files-loose/my notes.md\" &&
+            grep -q \"$RT_DIR/loose/_loose-files-loose,\" \"$RT_DIR/loose_dst\"/*/backup_stats.txt
+        "
+        run_test "A loose file that cannot be read makes the backup fail" "
+            chmod 000 \"$RT_DIR/loose/.env\"
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/loose\" --destination \"$RT_DIR/loose_bad\"
+            status=\$?
+            chmod 644 \"$RT_DIR/loose/.env\"
+            [ \$status -ne 0 ]
+        "
+        run_test "Loose files never replace a real project of the same name" "
+            mkdir -p \"$RT_DIR/same/_loose-files-same\" && echo real > \"$RT_DIR/same/_loose-files-same/real.txt\" && echo n > \"$RT_DIR/same/note.txt\" &&
+            $SCRIPT_DIR/backup.sh --silent --verify --source \"$RT_DIR/same\" --destination \"$RT_DIR/same_dst\" &&
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/same_dst\" -d \"$RT_DIR/same_out\" -y &&
+            [ -f \"$RT_DIR/same_out/_loose-files-same/real.txt\" ] && [ -f \"$RT_DIR/same_out/_loose-files-same-2/note.txt\" ]
+        "
+        mkdir -p "$RT_DIR/stub" "$RT_DIR/only"; echo n > "$RT_DIR/only/note.txt"
+        printf '#!/bin/bash\n/bin/cp "$@"\nexit 1\n' > "$RT_DIR/stub/cp"; chmod +x "$RT_DIR/stub/cp"
+        run_test "A failed copy of a loose file is reported and logged" "
+            ! PATH=\"$RT_DIR/stub:$PATH\" $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/only\" --destination \"$RT_DIR/only_dst\" &&
+            grep -q \"loose files in $RT_DIR/only\" \"$SCRIPT_DIR/test/logs/failed_backups.log\"
+        "
+        run_test "Dry run accepts a source that holds only loose files" "
+            $SCRIPT_DIR/backup.sh --silent --dry-run --source \"$RT_DIR/only\" --destination \"$RT_DIR/only_dst\"
+        "
+        run_test "Restore refuses a disguised folder name, and never writes through a symlink" "
+            bad=\"$RT_DIR/odd/webdev_backup_2026-01-01_00-00-00\"; mkdir -p \"\$bad\" \"$RT_DIR/odd_src/oth\\\\er\" \"$RT_DIR/odd_src/caf\\\\e\" \"$RT_DIR/elsewhere\" \"$RT_DIR/link_out\"
+            echo x > \"$RT_DIR/odd_src/oth\\\\er/f.txt\"; echo x > \"$RT_DIR/odd_src/caf\\\\e/f.txt\"
+            tar -czf \"\$bad/good_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/odd_src\" \"oth\\\\er\"
+            tar -czf \"\$bad/caf\\\\e_2026-01-01_00-00-00.tar.gz\" -C \"$RT_DIR/odd_src\" \"caf\\\\e\"
+            ln -s \"$RT_DIR/elsewhere\" \"$RT_DIR/link_out/alpha\"
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/odd\" -d \"$RT_DIR/odd_out\" -y --skip-verify &&
+            [ ! -e \"$RT_DIR/odd_out/oth\\\\er\" ] && [ -f \"$RT_DIR/odd_out/caf\\\\e/f.txt\" ] &&
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/odd\" -d \"$RT_DIR/odd_out\" -y --test | grep -q 'completed successfully' &&
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR/link_out\" -y --project alpha --file a.txt &&
+            [ -z \"\$(ls -A \"$RT_DIR/elsewhere\")\" ]
+        "
+        run_test "Thorough verification passes on a good backup" "
+            $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
+            ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"
+        "
+        run_test "Backup leaves other files in the destination alone" "
+            mkdir -p \"$RT_DIR/docs/structures\" && echo mine > \"$RT_DIR/docs/notes.txt\" && echo '{}' > \"$RT_DIR/docs/data.json\" &&
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/docs\" &&
+            [ -f \"$RT_DIR/docs/notes.txt\" ] && [ -f \"$RT_DIR/docs/data.json\" ] && [ -d \"$RT_DIR/docs/structures\" ]
+        "
+        run_test "HTML report escapes file names" "
+            echo n | $SCRIPT_DIR/backup.sh --quick --no-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/html\" &&
+            grep -q '&lt;img src=x&gt;' \"$RT_DIR/html\"/*/backup_report.html &&
+            ! grep -q '<img src=x>' \"$RT_DIR/html\"/*/backup_report.html
+        "
+        run_test "Backup exits non-zero and logs it when a project fails" "
+            mkdir -p \"$RT_DIR/badsrc/locked\" && echo x > \"$RT_DIR/badsrc/locked/f\" && chmod 000 \"$RT_DIR/badsrc/locked/f\"
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/badsrc\" --destination \"$RT_DIR/baddst\" 2> \"$RT_DIR/err\"
+            status=\$?
+            chmod 644 \"$RT_DIR/badsrc/locked/f\"
+            [ \$status -ne 0 ] && ! grep -q 'only be used in a function' \"$RT_DIR/err\"
+        "
+        if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+            run_test "Incremental without GNU tar stops with a clear message" "
+                ! $SCRIPT_DIR/backup.sh --silent --incremental --source \"$RT_DIR/src\" --destination \"$RT_DIR/incr\" > \"$RT_DIR/incr.txt\" 2>&1 &&
+                grep -q 'GNU tar' \"$RT_DIR/incr.txt\"
+            "
+        fi
+        rm -rf "$RT_DIR"
 
         # --- Negative test: backup with nonexistent source fails ---
         run_test "Backup fails with invalid source" "

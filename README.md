@@ -1,16 +1,16 @@
-# WebDev Backup Tool
-
-[![CI](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml/badge.svg)](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20WSL2-blue.svg)](README.md#platform-verification-macos-linux-wsl2)
-[![Tests](https://img.shields.io/badge/tests-48%20passing-brightgreen.svg)](README.md#testing)
-[![Bash](https://img.shields.io/badge/Bash-3.2%2B-green.svg)](README.md#requirements)
-
 <p align="center">
   <img src="assets/og-image.png" alt="WebDev Backup Tool" width="1200" />
 </p>
 
-A backup solution for web development projects: multiple source directories, full/incremental/differential backups, compression, integrity verification, and optional cloud (planned).
+[![CI](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml/badge.svg)](https://github.com/ICJIA/backup-webdev/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20WSL2-blue.svg)](README.md#platform-verification-macos-linux-wsl2)
+[![Tests](https://img.shields.io/badge/tests-81%20passing-brightgreen.svg)](README.md#testing)
+[![Bash](https://img.shields.io/badge/Bash-3.2%2B-green.svg)](README.md#requirements)
+
+# WebDev Backup Tool
+
+A backup solution for web development projects: multiple source directories, full backups (incremental and differential with GNU tar), compression, integrity verification, and restore. Cloud upload is planned.
 
 ## Quick Start (clone and run in 2 minutes)
 
@@ -20,13 +20,14 @@ Clone, run install (sets permissions, creates dirs, checks tools), run tests, ed
 git clone https://github.com/ICJIA/backup-webdev.git
 cd backup-webdev
 ./install.sh                    # Sets chmod +x, creates logs/test, checks tools (decline alias/security prompts if you prefer)
-./run-tests.sh                  # Verify it works (48 tests, no config needed)
+./run-tests.sh                  # Verify it works (81 tests, no config needed)
 ```
 
 Edit `config.sh` — set your **source** and **destination** paths (see [Configuration](#configuration)):
 
 ```bash
-# Defaults: $HOME and $HOME/backups — edit to narrow scope (e.g. $HOME/Developer, $HOME/projects)
+DEFAULT_SOURCE_DIRS=("$HOME/Developer")
+DEFAULT_BACKUP_DIR="/Volumes/MyDrive/backups"
 ```
 
 Then run:
@@ -41,8 +42,8 @@ Then run:
 
 ## Features
 
-- **Backup**: Multi-directory, full/incremental/differential, quick backup (default from menu), compression (gzip/pigz). **`node_modules` is never included** in backups to save space; you can rebuild dependencies after restore with `yarn install` or `npm install`. Each `.tar.gz` is self-contained: extracting creates a single top-level folder with everything inside. Quick backup shows live per-folder progress (same dashboard as interactive).
-- **Restore**: With integrity validation (tar + SHA256); optional `--skip-verify`
+- **Backup**: Multi-directory, full backups, quick backup (default from menu), compression (gzip/pigz). **`node_modules` is never included** in backups to save space; you can rebuild dependencies after restore with `yarn install` or `npm install`. Each `.tar.gz` is self-contained: extracting creates a single top-level folder with everything inside. Quick backup shows live per-folder progress (same dashboard as interactive): `COMPRESSING`, `LISTING FILES`, `VERIFYING`. Incremental and differential backups need **GNU tar**, so they are not available with the `tar` that macOS ships.
+- **Restore**: All projects, one project (`--project`) or one file (`--file`), from the latest backup or a chosen date. Archives are validated first (tar + SHA256); `--skip-verify` skips that. Warns if the chosen backup never finished.
 - **Reporting**: HTML reports, email, charts (gnuplot), backup comparison
 - **Security**: Permissions, secrets handling, security audit script
 - **Platforms**: macOS, Linux, WSL2 (Bash 3.2+; paths differ by platform)
@@ -54,30 +55,31 @@ Then run:
 
 ## Usage
 
-- **Menu:** `./webdev-backup.sh` — option **1** (Quick Backup) is the default; press Enter to run it.
+- **Menu:** `./webdev-backup.sh` (or `webback`, if you set up the alias) — option **1** (Quick Backup) is the default; press Enter to run it.
 - **Quick backup:** `./backup.sh --quick` — uses config defaults, shows dashboard progress; or `./backup.sh --silent` for minimal output.
-- **With options:** `./backup.sh --incremental --verify`, `./backup.sh --source ~/projects`, `./backup.sh --sources ~/a,~/b --verify`
-- **Restore:** `./restore.sh --latest`, `./restore.sh --project myproject --dest ~/restored`
+- **With options:** `./backup.sh --source ~/projects`, `./backup.sh --sources ~/a,~/b --verify`
+- **Restore:** `./restore.sh --list`, then `./restore.sh --project myproject --dest ~/restored`, or add `--backup-date 2026-11-28_07-37-40` for an older one. **Without `--dest`, projects are restored over the originals** in your source directory (you are asked first, unless you pass `--yes`). With several source directories, everything goes to the first one, so use `--dest` for projects from the others.
+- **Exit status:** `backup.sh` and `restore.sh` exit `1` if any project failed, so cron jobs and scripts can tell.
 - **Compare:** `./compare-backups.sh --backup1 latest --backup2 latest` (optional `--project`, `--format json`, `--only-changes`)
 - **Logs:** `./webdev-backup.sh --list-log` (all log files), `--list-log --short` (paths only), `--list-log-errors` (error/warning lines only)
 
 ## Testing
 
-Tests run with no config (RUNNING_TESTS uses `test/` and `test/backup_out`).
+Tests run with no config (RUNNING_TESTS uses `test/` and `test/backup_out`, and keeps its logs in `test/logs`).
 
 ```bash
 ./run-tests.sh              # Unit + integration + security audit
-./run-tests.sh --unit       # Unit only (38 tests)
-./run-tests.sh --integration # Integration only (10 tests)
+./run-tests.sh --unit       # Unit only (50 tests)
+./run-tests.sh --integration # Integration only (31 tests; 30 with GNU tar)
 ./run-tests.sh --security   # Security audit only
 ```
 
-**Coverage (48 tests):**
+**Coverage (81 tests):**
 
 | Category | Tests | What's covered |
 |----------|-------|----------------|
-| **Unit (38)** | `format_size` (0 B through GB), `sanitize_input` (basic + strict), `validate_path` (traversal, injection, empty, relative, absolute), `detect_os`, `get_os_version_display`, `get_file_size_bytes` (file + missing), `calculate_checksum` (consistency + SHA256 length), `check_required_tools` (present + missing), `format_time` (seconds/minutes/hours), `capitalize`, `verify_directory` (exists + missing), `find_projects`, `verify_backup` (valid + corrupted archive), `is_safe_config_literal` checks, and `sanitize_cron_backup_options` allow/reject cases | Core utility functions, edge cases, and error paths |
-| **Integration (10)** | Backup dry-run, full backup, backup-file existence, node_modules exclusion, archive integrity (`verify_backup`), source-file presence in archive, **.env and lockfiles included**, restore dry-run, incremental backup, config with RUNNING_TESTS | End-to-end backup/restore workflow and configuration |
+| **Unit (50)** | `format_size` (0 B through GB), `sanitize_input` (basic + strict), `validate_path` (traversal, injection, empty, relative, absolute), `detect_os`, `get_os_version_display`, `get_file_size_bytes` (file + missing), `calculate_checksum` (consistency + SHA256 length), `check_required_tools` (present + missing), `format_time` (seconds/minutes/hours), `capitalize`, `verify_directory` (exists + missing), `find_projects`, `verify_backup` (valid + corrupted archive), `generate_structure_listing` (tree output, and 20,000 files in one folder), `is_safe_config_literal` checks, and `sanitize_cron_backup_options` allow/reject cases | Core utility functions, edge cases, and error paths |
+| **Integration (31)** | Backup dry-run, full backup, backup-file existence, node_modules exclusion, archive integrity (`verify_backup`), source-file presence in archive, **.env and lockfiles included**, restore dry-run, **full backup-and-restore round trips** (verified, unverified, by date, one project, newest), loose files, damaged and unsafe archives, thorough verification, failed projects, other files in the destination left alone, HTML escaping, config with RUNNING_TESTS | End-to-end backup/restore workflow and configuration |
 | **Security** | File permissions, sensitive files in git, hardcoded credentials, eval usage, temp file handling | Static analysis of common vulnerabilities |
 
 You can also run `./test-backup.sh` (with `--quick`, `--unit`, or `--integration`) or `npm test`.
@@ -86,7 +88,7 @@ You can also run `./test-backup.sh` (with `--quick`, `--unit`, or `--integration
 
 | Platform | How to verify |
 |----------|---------------|
-| **macOS** | `./run-tests.sh` (all 48 tests), `./backup.sh --quick --dry-run`, `./verify-implementation.sh` |
+| **macOS** | `./run-tests.sh` (all 81 tests), `./backup.sh --quick --dry-run`, `./verify-implementation.sh` |
 | **Linux (Ubuntu)** | Same commands; uses GNU tools (`stat -c`, `date -d`, etc.) |
 | **WSL2** | Same as Linux; use `/mnt/c`, `/mnt/d` etc. for Windows drives (see **Paths by platform** below) |
 
@@ -97,13 +99,17 @@ The app uses `uname -s` to choose the right commands (e.g. BSD vs GNU `find`, `s
 
 ## Exclusions and what’s included
 
-- **`node_modules`** – Excluded from all backups (full, incremental, differential, and quick) to **save space**. Dependencies are easy to rebuild after restore: run `yarn install` or `npm install` in each project directory. Exclusion is verified by the integration test suite.
+- **`node_modules`** – The only thing excluded, from every type of backup, to **save space**. Dependencies are easy to rebuild after restore: run `yarn install` or `npm install` in each project directory. Exclusion is verified by the integration test suite.
 
 - **Always included** (so you can reconstruct the app after restore): **`.env`** (and common variants like `.env.local`), **`yarn.lock`**, and **npm lockfiles** (`package-lock.json`, `npm-shrinkwrap.json`) are *not* excluded. With these in the backup, a restore plus `yarn install` or `npm install` reproduces the same dependency tree and environment.
 
+- **Loose files:** each *folder* directly inside a source directory is a project. Files that sit next to those folders are backed up together as `_loose-files-<source folder name>`, and are restored into a folder of that name, so they never overwrite the originals.
+
+- **Not picked up:** hidden folders directly inside a source directory (other than `.ssh`).
+
 ## Configuration
 
-Edit **`config.sh`**. Sensible defaults ($HOME, $HOME/backups) are pre-configured; edit to narrow scope (e.g. $HOME/Developer) or use different paths.
+Edit **`config.sh`**. The committed file holds the maintainer's own paths, so **set the source and destination to yours** before the first backup.
 
 - **`DEFAULT_SOURCE_DIRS`** – array of directories to back up
 - **`DEFAULT_BACKUP_DIR`** – backup destination
@@ -134,7 +140,22 @@ All command-line options pass through to the alias. Dry-run only checks that sou
 
 1. **`./secure-permissions.sh`** – set strict permissions (755 scripts, 640 config, 750 dirs)
 2. **`./secure-secrets.sh`** – set up credential storage
-3. **`./security-audit.sh`** – checks permissions, sensitive files in git, hardcoded credentials, eval, temp files (also runs with `./run-tests.sh`)
+3. **Encrypt the backup drive.** Archives are not encrypted, and they include every `.env` file. Use an encrypted volume (encrypted APFS, LUKS, BitLocker). FAT and exFAT drives also ignore file permissions, so anyone who can plug the drive in can read them.
+4. **`./security-audit.sh`** – checks permissions, sensitive files in git, hardcoded credentials, eval, temp files (also runs with `./run-tests.sh`)
+
+**What's hardened:**
+- All temp files use `mktemp` (no `/tmp/` predictable paths in active code)
+- `umask 027` in utils, encryption, and setup scripts
+- Tar extraction uses `--no-same-owner` on Linux to prevent root-owned restored files
+- Every restore refuses an archive that holds absolute or `../` paths, or anything outside its own project folder
+- File names are escaped in the HTML report
+- A backup only writes inside its own dated folder and never deletes other files in the destination
+- Mail credentials wiped with `shred`/`dd` after use
+- `secure-permissions.sh` sets `chmod 755` scripts, 640 config, 750 dirs (not 777)
+
+Full details: [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)
+
+**Known limitation:** `encryption.sh` does not work: `openssl enc` does not support the AES-256-GCM mode it asks for. Do not rely on it; use an encrypted volume.
 
 ## Pull Request Checklist
 
@@ -167,16 +188,6 @@ If your change affects platform-specific behavior, validate at least one of:
 - macOS
 - Ubuntu Linux (or WSL2 Ubuntu)
 
-**What's hardened:**
-- All temp files use `mktemp` (no `/tmp/` predictable paths in active code)
-- `umask 027` in utils, encryption, and setup scripts
-- Tar extraction uses `--no-same-owner` on Linux to prevent root-owned restored files
-- Archive traversal checks (absolute paths, `../`) before extraction
-- Mail credentials wiped with `shred`/`dd` after use
-- `secure-permissions.sh` sets `chmod 755` scripts, 640 config, 750 dirs (not 777)
-
-Full details: [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)
-
 ## Scripts (root)
 
 | Script | Purpose |
@@ -199,8 +210,8 @@ Legacy code: `archive/src.legacy/`. More docs: `docs/`, `test/README.md`.
 
 ## Adding a source directory
 
-- Menu: **Manage Source Directories** → Add  
-- Or edit `config.sh` (`DEFAULT_SOURCE_DIRS`) or use `--sources path1,path2`
+- Edit `DEFAULT_SOURCE_DIRS` in `config.sh`, or use `--sources path1,path2` for one run.
+- The menu's **Manage Source Directories** does not currently save changes to a `config.sh` that already lists a directory.
 
 ## Troubleshooting
 
@@ -209,7 +220,8 @@ Legacy code: `archive/src.legacy/`. More docs: `docs/`, `test/README.md`.
 | Permission denied | `chmod +x *.sh` or `./secure-permissions.sh` |
 | Path not found | `./check-config.sh`, `./dirs-status.sh`, edit `config.sh` |
 | Tests fail | `./run-tests.sh` (no config needed); ensure scripts executable |
-| Backup full | `./cleanup.sh --days 30` or change destination |
+| Backup drive full | `./prune-backups.sh` (keeps the 5 latest, asks before each deletion) or change destination |
+| Last backup was interrupted | Run it again. The unfinished folder can keep the `VERIFIED` name, but its `backup_metadata.json` is empty |
 | Restore validation fails | Try another backup with `./restore.sh --list`; or `--skip-verify` if sure |
 | Config issues | `./check-config.sh`, edit `config.sh`, try `./backup.sh --dry-run` |
 

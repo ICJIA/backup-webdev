@@ -32,7 +32,9 @@ QUICK_BACKUP=false     # --quick: same as silent but show per-folder progress li
 EXCLUDE_FILE=""        # Temp file for exclusions; trap cleans on exit
 VERIFY_EXPLICITLY_SET=false  # True if --verify/--no-verify/--thorough-verify passed
 
-trap 'rm -f "${EXCLUDE_FILE}" 2>/dev/null' EXIT
+LOOSE_STAGE=""          # Private temp folder for loose files; trap cleans on exit
+
+trap 'rm -f "${EXCLUDE_FILE}" 2>/dev/null; [ -z "${LOOSE_STAGE}" ] || rm -rf "${LOOSE_STAGE}"' EXIT
 
 # Parse command line arguments
 source "$SCRIPT_DIR/parse-backup-args.sh"
@@ -154,6 +156,11 @@ fi
 # Verify required tools are installed
 check_required_tools tar gzip || handle_error 3 "Required tools not installed" "$LOG_FILE" "$SILENT_MODE"
 
+# Incremental and differential backups need GNU tar's --listed-incremental (macOS ships BSD tar)
+if { [ "$INCREMENTAL_BACKUP" = true ] || [ "$DIFFERENTIAL_BACKUP" = true ]; } && ! tar --version 2>/dev/null | grep -q "GNU tar"; then
+    handle_error 3 "Incremental and differential backups need GNU tar, which this system's tar is not. Run a full backup instead." "$LOG_FILE" "$SILENT_MODE"
+fi
+
 # Check for pigz if parallel compression requested
 if [ "$PARALLEL_THREADS" -gt 1 ] && ! command -v pigz >/dev/null 2>&1; then
     log "Warning: pigz not found, parallel compression not available. Using standard compression." "$LOG_FILE" "$SILENT_MODE"
@@ -204,6 +211,37 @@ for dir in "${SOURCE_DIRS[@]}"; do
         fi
     fi
 done
+
+# Files that sit directly in a source directory belong to no project: back them up as one of their own
+LOOSE_FAILURES=0
+loose_total=0
+if [ "$DRY_RUN" = true ]; then
+    for dir in "${SOURCE_DIRS[@]}"; do
+        loose_count=$(find "$dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) | wc -l | tr -d ' ')
+        loose_total=$((loose_total + loose_count))
+        [ "$loose_count" -eq 0 ] || echo "DRY RUN: Would also back up $loose_count loose file(s) in $dir"
+    done
+else
+    taken_names=""
+    for proj in "${projects[@]}"; do taken_names+="$(basename "$proj")"$'\n'; done
+    LOOSE_STAGE=$(mktemp -d) || handle_error 1 "Could not create a temporary folder" "$LOG_FILE" "$SILENT_MODE"
+    for dir in "${SOURCE_DIRS[@]}"; do
+        if ! loose_path=$(stage_loose_files "$dir" "$LOOSE_STAGE" "$taken_names"); then
+            LOOSE_FAILURES=$((LOOSE_FAILURES + 1))
+            echo -e "${RED}ERROR: Some loose files in $dir could not be read and are not in this backup${NC}"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: loose files in $dir could not all be copied" >> "${LOGS_DIR}/failed_backups.log"
+        fi
+        if [ -n "$loose_path" ]; then
+            projects+=("$loose_path")
+            echo "$dir" > "$LOOSE_STAGE/$(basename "$loose_path").source"
+        fi
+    done
+fi
+
+if [ ${#projects[@]} -eq 0 ] && [ "$loose_total" -gt 0 ]; then
+    echo "DRY RUN COMPLETED: no project folders found, only loose files"
+    exit 0
+fi
 
 if [ ${#projects[@]} -eq 0 ]; then
     handle_error 2 "No projects found in ${SOURCE_DIRS[*]}" "$LOG_FILE" "$SILENT_MODE"
@@ -352,7 +390,7 @@ fi
 TOTAL_SRC_SIZE=0
 TOTAL_BACKUP_SIZE=0
 SUCCESSFUL_PROJECTS=0
-FAILED_PROJECTS=0
+FAILED_PROJECTS=$LOOSE_FAILURES
 
 # Process each project
 for project_path in "${projects[@]}"; do
@@ -457,7 +495,8 @@ for project_path in "${projects[@]}"; do
             "$COMPRESSION_LEVEL" \
             "*/node_modules/*" \
             "$PARALLEL_THREADS" \
-            "$SILENT_MODE"; then
+            "$SILENT_MODE" \
+            "$PROJECT_SRC_SIZE"; then
             success=true
         else
             success=false
@@ -490,61 +529,20 @@ for project_path in "${projects[@]}"; do
         PROJECT_STRUCTURE_FILE="${FULL_BACKUP_PATH}/${project}_structure.txt"
         mkdir -p "${FULL_BACKUP_PATH}/structures"
         
-        # Create ASCII tree structure using find and a custom script
-        {
-            echo "Structure of $project ($project_path):"
-            echo "----------------------------------------"
-            find "$project_path" -type d -o -type f | sort | while read -r path; do
-                # Skip node_modules and most hidden files/dirs for clarity, but include .env files
-                if [[ "$path" == *"node_modules"* ]]; then
-                    continue
-                fi
-                # Skip hidden files/dirs except .env files
-                if [[ "$(basename "$path")" == .* ]] && [[ "$(basename "$path")" != ".env"* ]]; then
-                    continue
-                fi
-                
-                # Calculate depth and render ASCII tree
-                rel_path="${path#$project_path/}"
-                if [ "$path" = "$project_path" ]; then
-                    echo "$project/"
-                    continue
-                fi
-                
-                depth=$(echo "$rel_path" | tr -cd '/' | wc -c)
-                prefix=""
-                for ((i=0; i<depth; i++)); do
-                    prefix="${prefix}│   "
-                done
-                
-                # Check if this is the last item at its level
-                is_last=false
-                parent_dir=$(dirname "$path")
-                if [[ "$(find "$parent_dir" -mindepth 1 | sort | tail -n1)" == "$path" ]]; then
-                    is_last=true
-                fi
-                
-                # Replace the last "│   " with "└── " or "├── " based on whether it's the last item
-                if [ "$depth" -gt 0 ]; then
-                    if [ "$is_last" = true ]; then
-                        prefix="${prefix%│   }└── "
-                    else
-                        prefix="${prefix%│   }├── "
-                    fi
-                fi
-                
-                # Display file or directory
-                filename=$(basename "$path")
-                if [ -d "$path" ]; then
-                    echo "$prefix$filename/"
-                else
-                    echo "$prefix$filename"
-                fi
-            done
-        } > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
+        log "Listing files for $project" "$LOG_FILE" "$SILENT_MODE"
+        if [ "$SHOW_PROGRESS" = true ]; then
+            printf "\033[1A"
+            print_dashboard_row "$project" "$FORMATTED_ARCHIVE_SIZE" "LISTING FILES..."
+        fi
+        generate_structure_listing "$project" "$project_path" > "$PROJECT_STRUCTURE_FILE" 2>/dev/null
         
         # Add to stats file with full project path and structure file location
-        echo "$project,$project_path,$PROJECT_SRC_SIZE,$ARCHIVE_SIZE,$RATIO,$PROJECT_STRUCTURE_FILE" >> "$STATS_FILE"
+        # (loose files are read from a temporary copy: record where they really live)
+        stats_path="$project_path"
+        if [ -n "$LOOSE_STAGE" ] && [ "$(dirname "$project_path")" = "$LOOSE_STAGE" ]; then
+            stats_path="$(cat "$LOOSE_STAGE/$project.source")/$project"
+        fi
+        echo "$project,$stats_path,$PROJECT_SRC_SIZE,$ARCHIVE_SIZE,$RATIO,$PROJECT_STRUCTURE_FILE" >> "$STATS_FILE"
         
         # Verify backup if requested
         if [ "$VERIFY_BACKUP" = true ]; then
@@ -639,10 +637,10 @@ for project_path in "${projects[@]}"; do
         
         # Create a record of failed backups for easier troubleshooting (skip in dry-run)
         if [ "$DRY_RUN" != true ]; then
-            local failed_log="${LOGS_DIR}/failed_backups.log"
+            failed_log="${LOGS_DIR}/failed_backups.log"
             mkdir -p "$(dirname "$failed_log")"
             echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: $project" >> "$failed_log"
-            echo "  Source: $PROJECT_SRC_PATH" >> "$failed_log"
+            echo "  Source: $project_path" >> "$failed_log"
             echo "  Target: $PROJECT_BACKUP_FILE" >> "$failed_log"
             echo "  Backup Time: $(date)" >> "$failed_log"
             echo "--------------------------------------------------" >> "$failed_log"
@@ -805,15 +803,6 @@ fi
 # Cleanup
 rm -f "$EXCLUDE_FILE"
 
-# Clean up any structure files or other files in backup directory (skip in dry-run; we didn't create anything)
-if [ "$DRY_RUN" != true ] && [ -d "$BACKUP_DIR" ]; then
-    find "$BACKUP_DIR" -maxdepth 1 -name "*_structure.txt" -type f -delete 2>/dev/null
-    if [ -d "$BACKUP_DIR/structures" ]; then
-        rm -rf "$BACKUP_DIR/structures" 2>/dev/null
-    fi
-    find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "*.txt" -o -name "*.log" -o -name "*.json" \) ! -name ".*" -delete 2>/dev/null
-fi
-
 # Add backup record to history log only when not in dry-run
 if [ "$DRY_RUN" != true ]; then
 # Create logs directory if it doesn't exist
@@ -932,4 +921,6 @@ else
     echo -e "\n${GREEN}Backup operation completed. Thanks for using WebDev Backup Tool!${NC}"
 fi
 
+# Tell cron and other callers when something was not backed up
+[ "$FAILED_PROJECTS" -eq 0 ] || exit 1
 exit 0

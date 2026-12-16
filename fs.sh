@@ -21,8 +21,9 @@ create_backup_archive() {
     local parallel_threads=${7:-1}
     local silent_mode=${8:-false}
     
-    # Estimate the source size (for progress reporting)
-    local source_size=$(get_directory_size "$source_dir/$project" "node_modules")
+    # Source size for progress reporting: pass it in when already known, measuring reads every file entry
+    local source_size=${9:-}
+    [ -n "$source_size" ] || source_size=$(get_directory_size "$source_dir/$project" "node_modules")
     log "Estimated source size: $(format_size $source_size)" "$log_file" "$silent_mode"
     
     # Create a temporary log for capturing tar output
@@ -286,6 +287,76 @@ get_directory_size() {
         # Linux: Use du with --exclude (GNU du)
         du -sb --exclude="$exclude_pattern" "$dir_path" 2>/dev/null | cut -f1
     fi
+}
+
+# Print an ASCII tree of a project's files (node_modules and hidden names left out; .env* kept).
+# Reads the folder once and draws the tree in one awk pass, so time grows with the number of
+# files. Never run a command per file here: that made one folder of 110,000 files take days.
+# Usage: generate_structure_listing "project" "/path/to/project"
+generate_structure_listing() {
+    local project=$1
+    local project_path=$2
+
+    echo "Structure of $project ($project_path):"
+    echo "----------------------------------------"
+    echo "$project/"
+    # Directories get a trailing slash, which marks them and keeps their contents sorted under them.
+    # LC_ALL=C: plain byte order, and no errors on file names that are not valid UTF-8.
+    (
+        cd "$project_path" 2>/dev/null || exit 0
+        find . -name node_modules -prune -o -type d -print 2>/dev/null | LC_ALL=C sed 's|$|/|'
+        find . -name node_modules -prune -o -type f -print 2>/dev/null
+    ) | LC_ALL=C sort | LC_ALL=C awk '
+        {
+            path = substr($0, 3)                       # drop the leading "./"
+            if (path == "") next                       # the project folder itself
+            is_dir = (path ~ /\/$/)
+            if (is_dir) path = substr(path, 1, length(path) - 1)
+            depth = split(path, part, "/") - 1
+            name = part[depth + 1]
+            if (name ~ /^\./ && name !~ /^\.env/) next
+            n++
+            names[n] = name (is_dir ? "/" : "")
+            depths[n] = depth
+            parents[n] = substr(path, 1, length(path) - length(name))
+        }
+        END {
+            # Backwards: the first entry met for a parent is the last one in that folder
+            for (i = n; i > 0; i--) if (!(parents[i] in seen)) { seen[parents[i]] = 1; last[i] = 1 }
+            for (i = 1; i <= n; i++) {
+                prefix = ""
+                for (d = 1; d < depths[i]; d++) prefix = prefix "│   "
+                if (depths[i] > 0) prefix = prefix ((i in last) ? "└── " : "├── ")
+                print prefix names[i]
+            }
+        }'
+}
+
+# Copy the files that sit directly in a source directory, beside the project folders, into one folder
+# that is then backed up like any project. Prints that folder, or nothing when there are no such files.
+# Returns 1 if any file could not be copied. The caller removes stage_dir.
+# taken_names: names already used by real projects, one per line, so neither archive replaces the other.
+# Usage: stage_loose_files "/source/dir" "/private/stage/dir" "$taken_names"
+stage_loose_files() {
+    local source_dir=$1
+    local stage_dir=$2
+    local taken_names=${3:-}
+    local name base n=1 file failed=0
+
+    [ -n "$(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print 2>/dev/null | head -1)" ] || return 0
+    base="_loose-files-$(basename "$source_dir")"
+    name="$base"
+    # Two source directories can share a name too. Ignore case, as many backup drives do
+    while [ -e "$stage_dir/$name" ] || printf '%s\n' "$taken_names" | grep -qixF -- "$name"; do
+        n=$((n + 1))
+        name="$base-$n"
+    done
+    mkdir -p "$stage_dir/$name" || return 1
+    echo "$stage_dir/$name"
+    while IFS= read -r -d '' file; do
+        cp -RpP "$file" "$stage_dir/$name/" 2>/dev/null || failed=1
+    done < <(find "$source_dir" -maxdepth 1 -mindepth 1 \( -type f -o -type l \) -print0)
+    return $failed
 }
 
 # Find projects in a directory
