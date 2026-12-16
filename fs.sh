@@ -21,8 +21,9 @@ create_backup_archive() {
     local parallel_threads=${7:-1}
     local silent_mode=${8:-false}
     
-    # Estimate the source size (for progress reporting)
-    local source_size=$(get_directory_size "$source_dir/$project" "node_modules")
+    # Source size for progress reporting: pass it in when already known, measuring reads every file entry
+    local source_size=${9:-}
+    [ -n "$source_size" ] || source_size=$(get_directory_size "$source_dir/$project" "node_modules")
     log "Estimated source size: $(format_size $source_size)" "$log_file" "$silent_mode"
     
     # Create a temporary log for capturing tar output

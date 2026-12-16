@@ -224,6 +224,8 @@ fi
 # Runtime paths and exports
 DATE=$(date +$DATE_FORMAT)
 LOGS_DIR="$SCRIPT_DIR/logs"
+# Test runs keep their own logs, so they never appear in the real backup history
+[ -n "${RUNNING_TESTS:-}" ] && LOGS_DIR="$SCRIPT_DIR/test/logs"
 TEST_DIR="$SCRIPT_DIR/test"
 mkdir -p "$LOGS_DIR" "$TEST_DIR"
 BACKUP_HISTORY_LOG="$LOGS_DIR/backup_history.log"

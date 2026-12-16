@@ -408,20 +408,6 @@ echo
 echo "Organizing backup files..."
 "$SCRIPT_DIR/cleanup-backup-files.sh" --directory "$FULL_BACKUP_PATH" > /dev/null
 
-# Clean up any structure files or other files that might be in the root backup directory
-# These should only exist inside the dated backup folders
-if [ -d "$BACKUP_DIR" ]; then
-    # Remove any structure files from root backup directory (they should be in backup folders)
-    find "$BACKUP_DIR" -maxdepth 1 -name "*_structure.txt" -type f -delete 2>/dev/null
-    
-    # Remove any structures directory from root backup directory (should be in backup folders)
-    if [ -d "$BACKUP_DIR/structures" ]; then
-        rm -rf "$BACKUP_DIR/structures" 2>/dev/null
-    fi
-    
-    # Remove any other text files that might be in root (keep only dated backup folders)
-    find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "*.txt" -o -name "*.log" -o -name "*.json" \) ! -name ".*" -delete 2>/dev/null
-fi
 echo -e "${GREEN}✓ Backup files organized${NC}"
 
 # Backup completed

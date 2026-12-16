@@ -154,6 +154,11 @@ fi
 # Verify required tools are installed
 check_required_tools tar gzip || handle_error 3 "Required tools not installed" "$LOG_FILE" "$SILENT_MODE"
 
+# Incremental and differential backups need GNU tar's --listed-incremental (macOS ships BSD tar)
+if { [ "$INCREMENTAL_BACKUP" = true ] || [ "$DIFFERENTIAL_BACKUP" = true ]; } && ! tar --version 2>/dev/null | grep -q "GNU tar"; then
+    handle_error 3 "Incremental and differential backups need GNU tar, which this system's tar is not. Run a full backup instead." "$LOG_FILE" "$SILENT_MODE"
+fi
+
 # Check for pigz if parallel compression requested
 if [ "$PARALLEL_THREADS" -gt 1 ] && ! command -v pigz >/dev/null 2>&1; then
     log "Warning: pigz not found, parallel compression not available. Using standard compression." "$LOG_FILE" "$SILENT_MODE"
@@ -457,7 +462,8 @@ for project_path in "${projects[@]}"; do
             "$COMPRESSION_LEVEL" \
             "*/node_modules/*" \
             "$PARALLEL_THREADS" \
-            "$SILENT_MODE"; then
+            "$SILENT_MODE" \
+            "$PROJECT_SRC_SIZE"; then
             success=true
         else
             success=false
@@ -593,10 +599,10 @@ for project_path in "${projects[@]}"; do
         
         # Create a record of failed backups for easier troubleshooting (skip in dry-run)
         if [ "$DRY_RUN" != true ]; then
-            local failed_log="${LOGS_DIR}/failed_backups.log"
+            failed_log="${LOGS_DIR}/failed_backups.log"
             mkdir -p "$(dirname "$failed_log")"
             echo "$(date '+%Y-%m-%d %H:%M:%S') - FAILED BACKUP: $project" >> "$failed_log"
-            echo "  Source: $PROJECT_SRC_PATH" >> "$failed_log"
+            echo "  Source: $project_path" >> "$failed_log"
             echo "  Target: $PROJECT_BACKUP_FILE" >> "$failed_log"
             echo "  Backup Time: $(date)" >> "$failed_log"
             echo "--------------------------------------------------" >> "$failed_log"
@@ -759,15 +765,6 @@ fi
 # Cleanup
 rm -f "$EXCLUDE_FILE"
 
-# Clean up any structure files or other files in backup directory (skip in dry-run; we didn't create anything)
-if [ "$DRY_RUN" != true ] && [ -d "$BACKUP_DIR" ]; then
-    find "$BACKUP_DIR" -maxdepth 1 -name "*_structure.txt" -type f -delete 2>/dev/null
-    if [ -d "$BACKUP_DIR/structures" ]; then
-        rm -rf "$BACKUP_DIR/structures" 2>/dev/null
-    fi
-    find "$BACKUP_DIR" -maxdepth 1 -type f \( -name "*.txt" -o -name "*.log" -o -name "*.json" \) ! -name ".*" -delete 2>/dev/null
-fi
-
 # Add backup record to history log only when not in dry-run
 if [ "$DRY_RUN" != true ]; then
 # Create logs directory if it doesn't exist
@@ -886,4 +883,6 @@ else
     echo -e "\n${GREEN}Backup operation completed. Thanks for using WebDev Backup Tool!${NC}"
 fi
 
+# Tell cron and other callers when something was not backed up
+[ "$FAILED_PROJECTS" -eq 0 ] || exit 1
 exit 0

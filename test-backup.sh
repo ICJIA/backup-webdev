@@ -333,6 +333,69 @@ if [ "$TEST_TYPE" = "all" ] || [ "$TEST_TYPE" = "integration" ]; then
             [ -n \"\$found\" ]
         "
 
+        # --- Full round trip through restore.sh, for verified and unverified backups ---
+        RT_DIR="$TEST_DIR/roundtrip_$$"
+        mkdir -p "$RT_DIR/src/alpha" "$RT_DIR/src/under_score_app/(group)" "$RT_DIR/src/alpha_two"
+        echo "alpha" > "$RT_DIR/src/alpha/a.txt"
+        echo "two" > "$RT_DIR/src/alpha_two/b.txt"
+        echo "page" > "$RT_DIR/src/under_score_app/(group)/page.js"
+        echo "html" > "$RT_DIR/src/alpha/<img src=x>.txt"
+        for mode in --verify --no-verify; do
+            run_test "Restore round trip ($mode): every file comes back" "
+                $SCRIPT_DIR/backup.sh --silent $mode --source \"$RT_DIR/src\" --destination \"$RT_DIR/dst$mode\" &&
+                $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst$mode\" -d \"$RT_DIR/out$mode\" -y &&
+                diff -r \"$RT_DIR/src\" \"$RT_DIR/out$mode\"
+            "
+        done
+        run_test "Restore one project, answering the prompt" "
+            echo y | $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR\" --project alpha &&
+            diff -r \"$RT_DIR/src/alpha\" \"$RT_DIR/alpha\"
+        "
+        run_test "Restore by date finds a verified backup" "
+            stamp=\$(ls \"$RT_DIR/dst--verify\" | sed -n 's/^webdev_backup_VERIFIED_//p' | head -1)
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/dst--verify\" -d \"$RT_DIR/bydate\" -y --backup-date \"\$stamp\" &&
+            diff -r \"$RT_DIR/src\" \"$RT_DIR/bydate\"
+        "
+        run_test "Restore picks the newest backup, verified or not" "
+            mkdir -p \"$RT_DIR/mixed/webdev_backup_VERIFIED_2020-01-01_00-00-00\" &&
+            cp -R \"$RT_DIR/dst--no-verify\"/webdev_backup_* \"$RT_DIR/mixed/\" &&
+            $SCRIPT_DIR/restore.sh -s \"$RT_DIR/mixed\" -d \"$RT_DIR/newest\" -y &&
+            diff -r \"$RT_DIR/src\" \"$RT_DIR/newest\"
+        "
+        run_test "Restore of a damaged archive reports failure" "
+            cp -R \"$RT_DIR/dst--verify\" \"$RT_DIR/damaged\" &&
+            for f in \"$RT_DIR/damaged\"/*/alpha_2*.tar.gz; do echo junk > \"\$f\"; done
+            ! $SCRIPT_DIR/restore.sh -s \"$RT_DIR/damaged\" -d \"$RT_DIR/out_damaged\" -y
+        "
+        run_test "Thorough verification passes on a good backup" "
+            $SCRIPT_DIR/backup.sh --silent --thorough-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/thorough\" &&
+            ! grep -rq 'verification FAILED' \"$RT_DIR/thorough\"
+        "
+        run_test "Backup leaves other files in the destination alone" "
+            mkdir -p \"$RT_DIR/docs/structures\" && echo mine > \"$RT_DIR/docs/notes.txt\" && echo '{}' > \"$RT_DIR/docs/data.json\" &&
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/docs\" &&
+            [ -f \"$RT_DIR/docs/notes.txt\" ] && [ -f \"$RT_DIR/docs/data.json\" ] && [ -d \"$RT_DIR/docs/structures\" ]
+        "
+        run_test "HTML report escapes file names" "
+            echo n | $SCRIPT_DIR/backup.sh --quick --no-verify --source \"$RT_DIR/src\" --destination \"$RT_DIR/html\" &&
+            grep -q '&lt;img src=x&gt;' \"$RT_DIR/html\"/*/backup_report.html &&
+            ! grep -q '<img src=x>' \"$RT_DIR/html\"/*/backup_report.html
+        "
+        run_test "Backup exits non-zero and logs it when a project fails" "
+            mkdir -p \"$RT_DIR/badsrc/locked\" && echo x > \"$RT_DIR/badsrc/locked/f\" && chmod 000 \"$RT_DIR/badsrc/locked/f\"
+            $SCRIPT_DIR/backup.sh --silent --no-verify --source \"$RT_DIR/badsrc\" --destination \"$RT_DIR/baddst\" 2> \"$RT_DIR/err\"
+            status=\$?
+            chmod 644 \"$RT_DIR/badsrc/locked/f\"
+            [ \$status -ne 0 ] && ! grep -q 'only be used in a function' \"$RT_DIR/err\"
+        "
+        if ! tar --version 2>/dev/null | grep -q 'GNU tar'; then
+            run_test "Incremental without GNU tar stops with a clear message" "
+                ! $SCRIPT_DIR/backup.sh --silent --incremental --source \"$RT_DIR/src\" --destination \"$RT_DIR/incr\" > \"$RT_DIR/incr.txt\" 2>&1 &&
+                grep -q 'GNU tar' \"$RT_DIR/incr.txt\"
+            "
+        fi
+        rm -rf "$RT_DIR"
+
         # --- Negative test: backup with nonexistent source fails ---
         run_test "Backup fails with invalid source" "
             ! $SCRIPT_DIR/backup.sh --source /tmp/no_such_dir_xyz_backup_test --destination \"$TEST_DIR/backup\" --silent 2>/dev/null

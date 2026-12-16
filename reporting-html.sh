@@ -488,7 +488,8 @@ EOF
             echo "<div id=\"structure-$project\" class=\"project-structure\">" >> "$report_file"
             if [ -f "$structure_file" ]; then
                 echo "<pre>" >> "$report_file"
-                cat "$structure_file" >> "$report_file"
+                # File names are data: escape them so a name can never run as HTML in the browser
+                LC_ALL=C sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' "$structure_file" >> "$report_file"
                 echo "</pre>" >> "$report_file"
             else
                 echo "<pre>No structure information available for this project.</pre>" >> "$report_file"
